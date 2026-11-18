@@ -11,7 +11,7 @@
 
 | Nome do Componente | Matrícula | E-mail |
 | :--- | :--- | :--- |
-| Thales Santana | [Matrícula] | [E-mail] |
+| Thales de Carvalho | 224116490 | thalesc@ufba.br |
 | [Componente 2] | [Matrícula] | [E-mail] |
 | [Componente 3] | [Matrícula] | [E-mail] |
 
