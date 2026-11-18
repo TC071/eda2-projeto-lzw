@@ -1,0 +1,34 @@
+# Compilação e Binários
+lzw_tool
+lzw_tool.exe
+*.o
+*.obj
+*.d
+*.a
+*.so
+*.dylib
+*.dll
+
+# Diretórios de build
+build/
+bin/
+
+# Arquivos de teste e temporários
+*.lzw
+*_restaurado.*
+tests/output/
+tests/tmp/
+
+# Dumps e logs
+*.log
+core
+*.dSYM/
+
+# IDEs e Editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
