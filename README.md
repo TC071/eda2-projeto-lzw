@@ -12,7 +12,7 @@
 | Nome do Componente | Matrícula | E-mail |
 | :--- | :--- | :--- |
 | Thales de Carvalho | 224116490 | thalesc@ufba.br |
-| [Componente 2] | [Matrícula] | [E-mail] |
+| Vitor Renato | 222217109 | vitorrenato@ufba.br |
 | [Componente 3] | [Matrícula] | [E-mail] |
 
 ---
