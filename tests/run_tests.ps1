@@ -2,19 +2,23 @@
 $ErrorActionPreference = "Stop"
 
 $TOOL = ".\lzw_tool.exe"
+if (-not (Test-Path $TOOL) -and (Test-Path ".\lzw_tool")) {
+    $TOOL = ".\lzw_tool"
+}
 $TMP_DIR = "tests\tmp"
 
 if (-not (Test-Path $TOOL)) {
-    Write-Host "Executável $TOOL não encontrado. Compilando..."
+    Write-Host "Executavel $TOOL nao encontrado. Compilando..."
     make
 }
 
-if (-not (Test-Path $TMP_DIR)) {
-    New-Item -ItemType Directory -Path $TMP_DIR | Out-Null
+if (Test-Path $TMP_DIR) {
+    Remove-Item -Recurse -Force $TMP_DIR
 }
+New-Item -ItemType Directory -Path $TMP_DIR | Out-Null
 
 Write-Host "=================================================="
-Write-Host "    Iniciando Bateria de Testes (PowerShell)     "
+Write-Host "    Iniciando Bateria de Testes (PowerShell)      "
 Write-Host "=================================================="
 
 function Run-LzwTest($name, $inputFile) {
@@ -24,21 +28,18 @@ function Run-LzwTest($name, $inputFile) {
 
     Write-Host -NoNewline "Testando: $name ... "
 
-    # Comprime
     & $TOOL --com $inputFile $compFile
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "FALHA na compressão!" -ForegroundColor Red
+        Write-Host "FALHA na compressao!" -ForegroundColor Red
         exit 1
     }
 
-    # Descomprime
     & $TOOL --desc $compFile $decompFile
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "FALHA na descompressão!" -ForegroundColor Red
+        Write-Host "FALHA na descompressao!" -ForegroundColor Red
         exit 1
     }
 
-    # Compara Hash
     $hOrig = (Get-FileHash $inputFile -Algorithm SHA256).Hash
     $hDecomp = (Get-FileHash $decompFile -Algorithm SHA256).Hash
 
@@ -60,31 +61,46 @@ Run-LzwTest "Arquivo Vazio (0 bytes)" $emptyPath
 
 # 2. Arquivo de 1 byte
 $oneByte = Join-Path $TMP_DIR "um_byte.txt"
-Set-Content -NoNewline -Path $oneByte -Value "A"
+[System.IO.File]::WriteAllText($oneByte, "A")
 Run-LzwTest "Arquivo de 1 Byte" $oneByte
 
-# 3. Sequência ABABABA (caso KwKwK)
+# 3. Sequencia ABABABA (caso KwKwK)
 $abaPath = Join-Path $TMP_DIR "abababa.txt"
-Set-Content -NoNewline -Path $abaPath -Value "ABABABA"
-Run-LzwTest "Sequência ABABABA (KwKwK)" $abaPath
+[System.IO.File]::WriteAllText($abaPath, "ABABABA")
+Run-LzwTest "Sequencia ABABABA (KwKwK)" $abaPath
 
-# 4. Byte repetido 60.000 vezes (preenche dicionário e congela)
-$repPath = Join-Path $TMP_DIR "repetido_60k.bin"
-$repBytes = [byte[]]::new(60000)
-for ($i = 0; $i -lt 60000; $i++) { $repBytes[$i] = 65 }
+# 4. Byte repetido 8.000.000 vezes (> 7.374.720 B para saturar 4096 entradas)
+$repPath = Join-Path $TMP_DIR "repetido_8mb.bin"
+$repBytes = [byte[]]::new(8000000)
+for ($i = 0; $i -lt 8000000; $i++) { $repBytes[$i] = 65 }
 [System.IO.File]::WriteAllBytes($repPath, $repBytes)
-Run-LzwTest "Byte Repetido (60 KB - ativa congelamento)" $repPath
+Run-LzwTest "Byte Repetido (8 MB - satura e congela)" $repPath
 
-# 5. Modo Debug
+# 5. Aliases CLI (-c, --c, -d, --d)
+$aliasLzw = Join-Path $TMP_DIR "alias.lzw"
+$aliasOut = Join-Path $TMP_DIR "alias.txt"
+& $TOOL -c $abaPath $aliasLzw
+& $TOOL -d $aliasLzw $aliasOut
+if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -ne (Get-FileHash $aliasOut -Algorithm SHA256).Hash) {
+    Write-Host "FALHA nos aliases -c/-d!" -ForegroundColor Red
+    exit 1
+}
+& $TOOL --c $abaPath $aliasLzw
+& $TOOL --d $aliasLzw $aliasOut
+if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -ne (Get-FileHash $aliasOut -Algorithm SHA256).Hash) {
+    Write-Host "FALHA nos aliases --c/--d!" -ForegroundColor Red
+    exit 1
+}
+Write-Host "Aliases CLI (-c, --c, -d, --d): OK!" -ForegroundColor Green
+
+# 6. Modo Debug
 Write-Host "--------------------------------------------------"
 Write-Host "Testando Modo Debug (--debug)..."
 $debugLzw = Join-Path $TMP_DIR "debug.lzw"
 $debugRest = Join-Path $TMP_DIR "debug.restaurado"
 & $TOOL --debug --com $abaPath $debugLzw | Out-Null
 & $TOOL --debug --desc $debugLzw $debugRest | Out-Null
-$hAba = (Get-FileHash $abaPath -Algorithm SHA256).Hash
-$hRest = (Get-FileHash $debugRest -Algorithm SHA256).Hash
-if ($hAba -eq $hRest) {
+if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -eq (Get-FileHash $debugRest -Algorithm SHA256).Hash) {
     Write-Host "Modo Debug: OK!" -ForegroundColor Green
 } else {
     Write-Host "FALHA no modo debug!" -ForegroundColor Red
@@ -95,6 +111,5 @@ if ($hAba -eq $hRest) {
 Remove-Item -Recurse -Force $TMP_DIR
 
 Write-Host "=================================================="
-Write-Host "    TODOS OS TESTES CONCLUÍDOS COM SUCESSO!       "
+Write-Host "    TODOS OS TESTES CONCLUIDOS COM SUCESSO!       "
 Write-Host "=================================================="
-

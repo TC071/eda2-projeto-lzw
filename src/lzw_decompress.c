@@ -1,45 +1,19 @@
 #include "lzw_decompress.h"
 #include "bitio.h"
+#include "lzw_debug.h"
 #include "lzw_dict.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-
-/* Helpers para formatação legível no modo debug */
-static void format_debug_byte(uint8_t b, char *buf, size_t buf_size) {
-    if (isprint(b) && b != '\\' && b != '\"' && b != '\'') {
-        snprintf(buf, buf_size, "'%c'", b);
-    } else {
-        snprintf(buf, buf_size, "'\\x%02X'", b);
-    }
-}
-
-static void format_debug_string(const uint8_t *bytes, size_t len, char *buf, size_t buf_size) {
-    size_t pos = 0;
-    if (pos < buf_size) buf[pos++] = '\"';
-    for (size_t i = 0; i < len && pos + 5 < buf_size; i++) {
-        uint8_t b = bytes[i];
-        if (isprint(b) && b != '\"' && b != '\\') {
-            buf[pos++] = (char)b;
-        } else if (b == '\n') {
-            buf[pos++] = '\\'; buf[pos++] = 'n';
-        } else if (b == '\t') {
-            buf[pos++] = '\\'; buf[pos++] = 't';
-        } else if (b == '\r') {
-            buf[pos++] = '\\'; buf[pos++] = 'r';
-        } else {
-            pos += snprintf(&buf[pos], buf_size - pos, "\\x%02X", b);
-        }
-    }
-    if (pos < buf_size) buf[pos++] = '\"';
-    if (pos < buf_size) buf[pos] = '\0';
-    else buf[buf_size - 1] = '\0';
-}
 
 bool lzw_decompress_file(const char *input_path, const char *output_path, bool debug) {
-    if (!input_path || !output_path) {
+    if (!input_path || !output_path || input_path[0] == '\0' || output_path[0] == '\0') {
         fprintf(stderr, "Erro: Caminhos de entrada ou saida invalidos.\n");
+        return false;
+    }
+
+    if (strcmp(input_path, output_path) == 0) {
+        fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
         return false;
     }
 
@@ -48,10 +22,11 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         fprintf(stderr, "Erro: Nao foi possivel abrir o arquivo comprimido: %s\n", input_path);
         return false;
     }
+    setvbuf(in, NULL, _IOFBF, LZW_IO_BUFFER_SIZE);
 
-    /* Leitura e validação do cabeçalho */
+    /* Leitura e validação rigorosa do cabeçalho (16 bytes little-endian) */
     LzwHeader header;
-    if (fread(&header, sizeof(LzwHeader), 1, in) != 1) {
+    if (!lzw_header_read(in, &header)) {
         fprintf(stderr, "Erro: Arquivo comprimido malformado (cabecalho incompleto ou inexistente).\n");
         fclose(in);
         return false;
@@ -69,12 +44,26 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         return false;
     }
 
+    if (header.strategy != LZW_STRATEGY_FREEZE) {
+        fprintf(stderr, "Erro: Estrategia de dicionario (%u) nao suportada ou arquivo corrompido.\n",
+                header.strategy);
+        fclose(in);
+        return false;
+    }
+
+    if (header.reserved != 0) {
+        fprintf(stderr, "Erro: Cabecalho malformado (campo reservado invalido).\n");
+        fclose(in);
+        return false;
+    }
+
     FILE *out = fopen(output_path, "wb");
     if (!out) {
         fprintf(stderr, "Erro: Nao foi possivel criar o arquivo de saida: %s\n", output_path);
         fclose(in);
         return false;
     }
+    setvbuf(out, NULL, _IOFBF, LZW_IO_BUFFER_SIZE);
 
     /* Caso de borda: arquivo original era vazio */
     if (header.original_size == 0) {
@@ -82,7 +71,11 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
             printf("[DEBUG] Arquivo original vazio (0 bytes). Descompressao concluida imediatamente.\n");
         }
         fclose(in);
-        fclose(out);
+        if (fclose(out) != 0) {
+            fprintf(stderr, "Erro ao finalizar escrita no arquivo descompactado.\n");
+            remove(output_path);
+            return false;
+        }
         return true;
     }
 
@@ -106,6 +99,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         fprintf(stderr, "Erro: Arquivo comprimido malformado (falha ao ler primeiro codigo).\n");
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
 
@@ -113,6 +107,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         fprintf(stderr, "Erro: Primeiro codigo LZW invalido (%u).\n", first_code);
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
 
@@ -121,6 +116,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         fprintf(stderr, "Erro de escrita no arquivo descompactado.\n");
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
     remaining_bytes--;
@@ -128,7 +124,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
 
     if (debug) {
         char str_fmt[16];
-        format_debug_string(&first_byte, 1, str_fmt, sizeof(str_fmt));
+        lzw_debug_format_string(&first_byte, 1, str_fmt, sizeof(str_fmt));
         printf("%-8llu %-8u %-16s -\n", (unsigned long long)step, first_code, str_fmt);
     }
 
@@ -142,6 +138,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
                     (unsigned long long)remaining_bytes);
             fclose(in);
             fclose(out);
+            remove(output_path);
             return false;
         }
 
@@ -155,19 +152,21 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
                 fprintf(stderr, "Erro interno ao decodificar codigo %u.\n", new_code);
                 fclose(in);
                 fclose(out);
+                remove(output_path);
                 return false;
             }
             char_k = seq_buffer[0];
         } else if (new_code == dict.size) {
-            /* Caso especial KwKwK */
+            /* Caso especial KwKwK: obtém o primeiro caractere de old_code em O(1) */
+            char_k = lzw_dict_get_first_char(&dict, old_code);
             seq_len = lzw_dict_decode_string(&dict, old_code, seq_buffer, sizeof(seq_buffer) - 1);
             if (seq_len == 0) {
                 fprintf(stderr, "Erro interno ao tratar caso KwKwK para codigo %u.\n", old_code);
                 fclose(in);
                 fclose(out);
+                remove(output_path);
                 return false;
             }
-            char_k = seq_buffer[0];
             seq_buffer[seq_len++] = char_k;
         } else {
             /* Código inexistente e maior que dict.size: arquivo corrompido */
@@ -175,6 +174,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
                     new_code, dict.size);
             fclose(in);
             fclose(out);
+            remove(output_path);
             return false;
         }
 
@@ -184,6 +184,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
             fprintf(stderr, "Erro ao escrever dados descomprimidos.\n");
             fclose(in);
             fclose(out);
+            remove(output_path);
             return false;
         }
         remaining_bytes -= bytes_to_write;
@@ -195,16 +196,16 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
 
         if (debug) {
             char str_seq_fmt[64];
-            format_debug_string(seq_buffer, bytes_to_write, str_seq_fmt, sizeof(str_seq_fmt));
+            lzw_debug_format_string(seq_buffer, bytes_to_write, str_seq_fmt, sizeof(str_seq_fmt));
 
             if (added) {
                 uint8_t entry_buf[LZW_MAX_CODES];
                 size_t entry_len = lzw_dict_decode_string(&dict, added_code, entry_buf, sizeof(entry_buf));
                 char entry_fmt[64];
-                format_debug_string(entry_buf, entry_len, entry_fmt, sizeof(entry_fmt));
+                lzw_debug_format_string(entry_buf, entry_len, entry_fmt, sizeof(entry_fmt));
 
                 char char_k_fmt[16];
-                format_debug_byte(char_k, char_k_fmt, sizeof(char_k_fmt));
+                lzw_debug_format_byte(char_k, char_k_fmt, sizeof(char_k_fmt));
 
                 printf("%-8llu %-8u %-16s %u = (%u, %s) %s\n",
                        (unsigned long long)step,
@@ -231,7 +232,11 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
     }
 
     fclose(in);
-    fclose(out);
+    if (fclose(out) != 0) {
+        fprintf(stderr, "Erro ao fechar o arquivo descompactado.\n");
+        remove(output_path);
+        return false;
+    }
     return true;
 }
 

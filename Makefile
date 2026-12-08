@@ -2,21 +2,24 @@
 # MATA54 - Algoritmos e Estruturas de Dados II - UFBA 2026.2
 
 CC := gcc
-CFLAGS ?= -Wall -Wextra -O3 -std=c11 -I./src -I./include
+CFLAGS ?= -O3
+override CFLAGS += -Wall -Wextra -std=c11 -I./src -MMD -MP
 LDFLAGS ?=
 
-# Nome do executável exigido na raiz do projeto
-TARGET = lzw_tool
+# Nome do executavel exigido na raiz do projeto
+TARGET := lzw_tool
 
-# Fontes e Objetos
-SRCS = src/main.c \
-       src/bitio.c \
-       src/lzw_hash.c \
-       src/lzw_dict.c \
-       src/lzw_compress.c \
-       src/lzw_decompress.c
+# Fontes, Objetos e Dependencias
+SRCS := src/main.c \
+        src/bitio.c \
+        src/lzw_debug.c \
+        src/lzw_hash.c \
+        src/lzw_dict.c \
+        src/lzw_compress.c \
+        src/lzw_decompress.c
 
-OBJS = $(SRCS:.c=.o)
+OBJS := $(SRCS:.c=.o)
+DEPS := $(OBJS:.o=.d)
 
 .PHONY: all clean test
 
@@ -28,8 +31,20 @@ $(TARGET): $(OBJS)
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
+-include $(DEPS)
+
 clean:
-	@rm -f $(OBJS) $(TARGET) $(TARGET).exe tests/*.lzw tests/*_restaurado.* 2>/dev/null || del /Q /F $(subst /,\,$(OBJS)) $(TARGET) $(TARGET).exe 2>nul || true
+ifeq ($(OS),Windows_NT)
+	@if exist lzw_tool.exe del /Q /F lzw_tool.exe
+	@if exist tests\tmp rmdir /S /Q tests\tmp
+	@for %%f in ($(subst /,\,$(OBJS)) $(subst /,\,$(DEPS))) do @if exist "%%f" del /Q /F "%%f"
+else
+	@rm -rf $(OBJS) $(DEPS) $(TARGET) $(TARGET).exe tests/tmp tests/*.lzw tests/*_restaurado.*
+endif
 
 test: $(TARGET)
-	@bash tests/run_tests.sh || powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1
+ifeq ($(OS),Windows_NT)
+	@powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1
+else
+	@bash tests/run_tests.sh
+endif

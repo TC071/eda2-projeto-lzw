@@ -1,41 +1,10 @@
 #include "lzw_compress.h"
 #include "bitio.h"
+#include "lzw_debug.h"
 #include "lzw_hash.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-
-/* Helper para formatar representação legível de bytes/strings no modo debug */
-static void format_debug_byte(uint8_t b, char *buf, size_t buf_size) {
-    if (isprint(b) && b != '\\' && b != '\"' && b != '\'') {
-        snprintf(buf, buf_size, "'%c'", b);
-    } else {
-        snprintf(buf, buf_size, "'\\x%02X'", b);
-    }
-}
-
-static void format_debug_string(const uint8_t *bytes, size_t len, char *buf, size_t buf_size) {
-    size_t pos = 0;
-    if (pos < buf_size) buf[pos++] = '\"';
-    for (size_t i = 0; i < len && pos + 5 < buf_size; i++) {
-        uint8_t b = bytes[i];
-        if (isprint(b) && b != '\"' && b != '\\') {
-            buf[pos++] = (char)b;
-        } else if (b == '\n') {
-            buf[pos++] = '\\'; buf[pos++] = 'n';
-        } else if (b == '\t') {
-            buf[pos++] = '\\'; buf[pos++] = 't';
-        } else if (b == '\r') {
-            buf[pos++] = '\\'; buf[pos++] = 'r';
-        } else {
-            pos += snprintf(&buf[pos], buf_size - pos, "\\x%02X", b);
-        }
-    }
-    if (pos < buf_size) buf[pos++] = '\"';
-    if (pos < buf_size) buf[pos] = '\0';
-    else buf[buf_size - 1] = '\0';
-}
 
 /* Estrutura auxiliar de debug para reconstruir strings das entradas */
 typedef struct {
@@ -62,8 +31,13 @@ static size_t reconstruct_string(const DebugDict *dd, uint16_t code, uint8_t *ou
 }
 
 bool lzw_compress_file(const char *input_path, const char *output_path, bool debug) {
-    if (!input_path || !output_path) {
+    if (!input_path || !output_path || input_path[0] == '\0' || output_path[0] == '\0') {
         fprintf(stderr, "Erro: Caminhos de entrada ou saida invalidos.\n");
+        return false;
+    }
+
+    if (strcmp(input_path, output_path) == 0) {
+        fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
         return false;
     }
 
@@ -72,6 +46,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         fprintf(stderr, "Erro: Nao foi possivel abrir o arquivo de entrada: %s\n", input_path);
         return false;
     }
+    setvbuf(in, NULL, _IOFBF, LZW_IO_BUFFER_SIZE);
 
     /* Determina o tamanho do arquivo original */
     if (fseek(in, 0, SEEK_END) != 0) {
@@ -88,14 +63,27 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
     uint64_t original_size = (uint64_t)file_size_long;
     rewind(in);
 
+    /* Valida leitura do primeiro byte antes de criar o arquivo de saída (evita falha silenciosa em diretórios) */
+    int first_byte = EOF;
+    if (original_size > 0) {
+        first_byte = fgetc(in);
+        if (first_byte == EOF) {
+            fprintf(stderr, "Erro: Falha ao ler o arquivo de entrada (verifique se nao e um diretorio): %s\n",
+                    input_path);
+            fclose(in);
+            return false;
+        }
+    }
+
     FILE *out = fopen(output_path, "wb");
     if (!out) {
         fprintf(stderr, "Erro: Nao foi possivel criar o arquivo de saida: %s\n", output_path);
         fclose(in);
         return false;
     }
+    setvbuf(out, NULL, _IOFBF, LZW_IO_BUFFER_SIZE);
 
-    /* Escreve o cabeçalho binário (16 bytes) */
+    /* Escreve o cabeçalho binário (16 bytes em little-endian) */
     LzwHeader header;
     memcpy(header.magic, LZW_MAGIC, LZW_MAGIC_LEN);
     header.bit_width = LZW_DEFAULT_BITS;
@@ -103,10 +91,11 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
     header.reserved = 0;
     header.original_size = original_size;
 
-    if (fwrite(&header, sizeof(LzwHeader), 1, out) != 1) {
+    if (!lzw_header_write(out, &header)) {
         fprintf(stderr, "Erro ao gravar cabecalho no arquivo comprimido.\n");
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
 
@@ -116,7 +105,11 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
             printf("[DEBUG] Arquivo de entrada vazio (0 bytes). Cabecalho gravado com sucesso.\n");
         }
         fclose(in);
-        fclose(out);
+        if (fclose(out) != 0) {
+            fprintf(stderr, "Erro ao finalizar escrita no arquivo comprimido.\n");
+            remove(output_path);
+            return false;
+        }
         return true;
     }
 
@@ -126,6 +119,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         fprintf(stderr, "Erro: Memoria insuficiente para tabela hash.\n");
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
     lzw_hash_init(ht);
@@ -136,27 +130,23 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
     DebugDict *dd = NULL;
     if (debug) {
         dd = (DebugDict *)malloc(sizeof(DebugDict));
-        if (dd) {
-            for (uint32_t i = 0; i < LZW_ROOT_CODES; i++) {
-                dd->prefix[i] = LZW_INVALID_CODE;
-                dd->suffix[i] = (uint8_t)i;
-            }
-            printf("%-8s %-16s %-8s %s\n", "passo", "string", "emite", "nova entrada");
+        if (!dd) {
+            fprintf(stderr, "Erro: Memoria insuficiente para dicionario de debug.\n");
+            free(ht);
+            fclose(in);
+            fclose(out);
+            remove(output_path);
+            return false;
         }
+        for (uint32_t i = 0; i < LZW_ROOT_CODES; i++) {
+            dd->prefix[i] = LZW_INVALID_CODE;
+            dd->suffix[i] = (uint8_t)i;
+        }
+        printf("%-8s %-16s %-8s %s\n", "passo", "string", "emite", "nova entrada");
     }
 
     uint16_t next_code = LZW_FIRST_DICT_CODE;
     uint64_t step = 0;
-
-    int first_byte = fgetc(in);
-    if (first_byte == EOF) {
-        /* Inesperado com original_size > 0 */
-        free(ht);
-        if (dd) free(dd);
-        fclose(in);
-        fclose(out);
-        return false;
-    }
 
     uint16_t prefix = (uint16_t)first_byte;
     int c;
@@ -176,6 +166,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
                 if (dd) free(dd);
                 fclose(in);
                 fclose(out);
+                remove(output_path);
                 return false;
             }
 
@@ -190,15 +181,15 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
                     uint8_t str_prefix[LZW_MAX_CODES];
                     size_t len_prefix = reconstruct_string(dd, prefix, str_prefix);
                     char str_prefix_fmt[64];
-                    format_debug_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
+                    lzw_debug_format_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
 
                     uint8_t str_entry[LZW_MAX_CODES];
                     size_t len_entry = reconstruct_string(dd, next_code, str_entry);
                     char str_entry_fmt[64];
-                    format_debug_string(str_entry, len_entry, str_entry_fmt, sizeof(str_entry_fmt));
+                    lzw_debug_format_string(str_entry, len_entry, str_entry_fmt, sizeof(str_entry_fmt));
 
                     char char_fmt[16];
-                    format_debug_byte(suffix, char_fmt, sizeof(char_fmt));
+                    lzw_debug_format_byte(suffix, char_fmt, sizeof(char_fmt));
 
                     printf("%-8llu %-16s %-8u %u = (%u, %s) %s\n",
                            (unsigned long long)step,
@@ -223,7 +214,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
                     uint8_t str_prefix[LZW_MAX_CODES];
                     size_t len_prefix = reconstruct_string(dd, prefix, str_prefix);
                     char str_prefix_fmt[64];
-                    format_debug_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
+                    lzw_debug_format_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
 
                     printf("%-8llu %-16s %-8u -\n",
                            (unsigned long long)step,
@@ -236,6 +227,16 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         }
     }
 
+    if (ferror(in)) {
+        fprintf(stderr, "Erro de leitura durante a compressao do arquivo de entrada.\n");
+        free(ht);
+        if (dd) free(dd);
+        fclose(in);
+        fclose(out);
+        remove(output_path);
+        return false;
+    }
+
     /* Emite o último prefixo restante */
     step++;
     if (!bit_writer_write(&bw, prefix, LZW_DEFAULT_BITS)) {
@@ -244,6 +245,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         if (dd) free(dd);
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
 
@@ -251,7 +253,7 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         uint8_t str_prefix[LZW_MAX_CODES];
         size_t len_prefix = reconstruct_string(dd, prefix, str_prefix);
         char str_prefix_fmt[64];
-        format_debug_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
+        lzw_debug_format_string(str_prefix, len_prefix, str_prefix_fmt, sizeof(str_prefix_fmt));
 
         printf("%-8llu %-16s %-8u -\n",
                (unsigned long long)step,
@@ -266,12 +268,17 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         if (dd) free(dd);
         fclose(in);
         fclose(out);
+        remove(output_path);
         return false;
     }
 
     free(ht);
     if (dd) free(dd);
     fclose(in);
-    fclose(out);
+    if (fclose(out) != 0) {
+        fprintf(stderr, "Erro ao fechar o arquivo comprimido.\n");
+        remove(output_path);
+        return false;
+    }
     return true;
 }
