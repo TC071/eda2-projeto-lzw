@@ -1,5 +1,19 @@
 # Script de testes automatizados em PowerShell para lzw_tool
+# Uso: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-o resultado.txt]
+param(
+    [Alias("o")]
+    [string]$OutFile = ""
+)
+
 $ErrorActionPreference = "Stop"
+
+if ($OutFile -ne "") {
+    $parent = Split-Path -Parent $OutFile
+    if ($parent -and -not (Test-Path $parent)) {
+        New-Item -ItemType Directory -Path $parent | Out-Null
+    }
+    Start-Transcript -Path $OutFile -Force | Out-Null
+}
 
 $TOOL = ".\lzw_tool.exe"
 if (-not (Test-Path $TOOL) -and (Test-Path ".\lzw_tool")) {
@@ -113,3 +127,8 @@ Remove-Item -Recurse -Force $TMP_DIR
 Write-Host "=================================================="
 Write-Host "    TODOS OS TESTES CONCLUIDOS COM SUCESSO!       "
 Write-Host "=================================================="
+
+if ($OutFile -ne "") {
+    Stop-Transcript | Out-Null
+    Write-Host "Relatorio em texto salvo em: $OutFile"
+}

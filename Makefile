@@ -44,7 +44,7 @@ endif
 
 test: $(TARGET)
 ifeq ($(OS),Windows_NT)
-	@powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1
+	@powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 $(if $(OUT),-o "$(OUT)",)
 else
-	@bash tests/run_tests.sh
+	@bash tests/run_tests.sh $(if $(OUT),-o "$(OUT)",)
 endif

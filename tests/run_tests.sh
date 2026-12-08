@@ -1,8 +1,35 @@
 #!/usr/bin/env bash
 # Script de validação e testes automatizados para o lzw_tool
 # Cobre casos de borda, categorias da Seção 4, desempenho (<60s), aliases CLI, --debug e arquivos malformados.
+# Uso: bash tests/run_tests.sh [-o [arquivo_saida.txt]]
 
 set -euo pipefail
+
+OUT_FILE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|--output)
+            if [ $# -ge 2 ] && [[ "$2" != -* ]]; then
+                OUT_FILE="$2"
+                shift 2
+            else
+                OUT_FILE="tests/resultado_testes.txt"
+                shift 1
+            fi
+            ;;
+        -h|--help)
+            echo "Uso: $0 [-o [arquivo_saida.txt]]"
+            echo "  -o, --output [arquivo]  Salva a saida completa dos testes em arquivo texto"
+            echo "                          (padrao se omitido: tests/resultado_testes.txt)"
+            exit 0
+            ;;
+        *)
+            echo "Parametro invalido: $1" >&2
+            echo "Uso: $0 [-o [arquivo_saida.txt]]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 TOOL="./lzw_tool"
 TMP_DIR="tests/tmp"
@@ -14,12 +41,15 @@ fi
 
 rm -rf "$TMP_DIR"
 mkdir -p "$TMP_DIR"
+MD_REPORT="$TMP_DIR/tabela_readme.md"
+: > "$MD_REPORT"
 
 cleanup() {
     rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
 
+run_all_tests() {
 echo "======================================================================"
 echo "           Bateria Completa de Testes - lzw_tool (LZW 12-bit)         "
 echo "======================================================================"
@@ -86,8 +116,27 @@ assert r <= m, f'Taxa {r:.4f} excedeu limite esperado {m:.4f}'
         ratio_pct="N/A"
     fi
 
-    printf "%-24s | %-22s | %10s B | %10s B | %-8s (%7s) | com:%ss desc:%ss | OK\n" \
-        "$category" "$test_name" "$orig_sz" "$comp_sz" "$ratio_dec" "$ratio_pct" "$com_time" "$desc_time"
+    python3 - "$category" "$test_name" "$orig_sz" "$comp_sz" "$ratio_dec" "$ratio_pct" "$com_time" "$desc_time" << 'EOF'
+import sys
+cat, name, orig, comp, rdec, rpct, ct, dt = sys.argv[1:9]
+orig_s = f"{orig} B".rjust(12)
+comp_s = f"{comp} B".rjust(12)
+taxa_s = f"{rdec:<8} ({rpct:>7})".ljust(19)
+tempo_s = f"com:{ct}s desc:{dt}s".ljust(24)
+print(f"{cat.ljust(24)} | {name.ljust(22)} | {orig_s} | {comp_s} | {taxa_s} | {tempo_s} | OK")
+EOF
+
+    local fmt_orig fmt_comp fmt_taxa fmt_tempo
+    fmt_orig=$(python3 -c "print(f'{int($orig_sz):,}'.replace(',', '.') + ' B')")
+    fmt_comp=$(python3 -c "print(f'{int($comp_sz):,}'.replace(',', '.') + ' B')")
+    if [ "$orig_sz" -gt 0 ]; then
+        fmt_taxa="\`${ratio_dec}\` (\`${ratio_pct}\`)"
+    else
+        fmt_taxa="\`N/A\`"
+    fi
+    fmt_tempo="\`${com_time}s / ${desc_time}s\`"
+    printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+        "**${category}**" "\`${test_name}\`" "\`${fmt_orig}\`" "\`${fmt_comp}\`" "$fmt_taxa" "$fmt_tempo" "Idêntico (\`cmp\` + \`md5sum\`)" >> "$MD_REPORT"
 }
 
 echo "--- 1. Gerando massa de testes (redundantes, comprimidos, bordas) ---"
@@ -176,9 +225,20 @@ with open('$TMP_DIR/arquivo_20mb.bin', 'wb') as f:
 "
 
 echo "--- 2. Executando testes de compressão, descompressão e integridade ---"
-printf "%-24s | %-22s | %-12s | %-12s | %-18s | %-19s | %s\n" \
-    "Categoria" "Arquivo" "Original" "Comprimido" "Taxa (Comp/Orig)" "Tempo" "Status"
-echo "------------------------------------------------------------------------------------------------------------------------"
+python3 - << 'EOF'
+cols = [
+    "Categoria".ljust(24),
+    "Arquivo".ljust(22),
+    "Original".ljust(12),
+    "Comprimido".ljust(12),
+    "Taxa (Comp/Orig)".ljust(19),
+    "Tempo".ljust(24),
+    "Status",
+]
+line = " | ".join(cols)
+print(line)
+print("-" * len(line))
+EOF
 
 run_test "Borda: Vazio"          "vazio.txt"         "$TMP_DIR/vazio.txt"
 run_test "Borda: 1 Byte"         "um_byte.txt"       "$TMP_DIR/um_byte.txt"
@@ -293,3 +353,39 @@ echo "Tratamento de erros CLI e arquivos malformados: OK!"
 echo "======================================================================"
 echo "             TODOS OS TESTES PASSARAM COM 100% DE SUCESSO!            "
 echo "======================================================================"
+echo ""
+echo "--- Linhas em Markdown prontas para a Seção 9 do README.md ---"
+python3 - "$MD_REPORT" << 'EOF'
+import sys
+headers = [
+    "Categoria",
+    "Arquivo de Teste",
+    "Tamanho Original",
+    "Tamanho Comprimido",
+    "Taxa (Comp / Orig)",
+    "Tempo (Com / Desc)",
+    "Integridade (`cmp` / `md5sum`)",
+]
+aligns = [":---", ":---", ":---:", ":---:", ":---:", ":---:", ":---:"]
+with open(sys.argv[1], encoding="utf-8") as f:
+    rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+widths = [max([len(headers[i]), len(aligns[i])] + [len(r[i]) for r in rows]) for i in range(len(headers))]
+
+def fmt_row(cols):
+    return "| " + " | ".join(cols[i].ljust(widths[i]) for i in range(len(cols))) + " |"
+
+print(fmt_row(headers))
+print(fmt_row(aligns))
+for r in rows:
+    print(fmt_row(r))
+EOF
+}
+
+if [ -n "$OUT_FILE" ]; then
+    mkdir -p "$(dirname "$OUT_FILE")"
+    run_all_tests 2>&1 | tee "$OUT_FILE"
+    echo ""
+    echo "Relatorio em texto salvo em: $OUT_FILE"
+else
+    run_all_tests
+fi
