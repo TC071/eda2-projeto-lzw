@@ -1,5 +1,6 @@
 #include "lzw_compress.h"
 #include "bitio.h"
+#include "fileutil.h"
 #include "lzw_debug.h"
 #include "lzw_hash.h"
 #include <stdio.h>
@@ -36,7 +37,19 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         return false;
     }
 
-    if (strcmp(input_path, output_path) == 0) {
+    if (lzw_is_directory(input_path)) {
+        fprintf(stderr, "Erro: O caminho de entrada e um diretorio: %s\n", input_path);
+        return false;
+    }
+
+    if (lzw_is_directory(output_path)) {
+        fprintf(stderr, "Erro: O caminho de saida e um diretorio: %s\n", output_path);
+        return false;
+    }
+
+    /* Compara a identidade física (inode / file index), não apenas o texto dos caminhos:
+       abrir a saída com "wb" truncaria a entrada caso fossem o mesmo arquivo. */
+    if (lzw_same_file(input_path, output_path)) {
         fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
         return false;
     }

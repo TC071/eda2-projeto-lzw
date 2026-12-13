@@ -33,11 +33,14 @@ flowchart TD
 
     subgraph "Compartilhado"
         DEBUG["Formatador Debug<br/>lzw_debug.c"]
+        FUTIL["Identidade de Arquivos<br/>fileutil.c"]
         HDR["Serialização Header LE<br/>common.h"]
     end
 
     COMP --> DEBUG
     DECOMP --> DEBUG
+    COMP --> FUTIL
+    DECOMP --> FUTIL
     COMP --> HDR
     DECOMP --> HDR
     COMP --> OUT_LZW[("Arquivo .lzw<br/>(Header + Bitstream)")]
@@ -127,6 +130,16 @@ flowchart TD
 ### 3.8. Interface CLI (`src/main.c`)
 - **Responsabilidade**: Validação estrita dos argumentos via `LzwConfig`, garantia de que `--debug` preceda o modo, suporte aos modos `--com` (aliases `-c`, `--c`) e `--desc` (aliases `-d`, `--d`), e direcionamento de mensagens de erro para `stderr` com retorno `1`.
 
+### 3.9. Identidade de Arquivos e Diretórios (`src/fileutil.h` / `src/fileutil.c`)
+- **Responsabilidade**:
+  - `lzw_is_directory(path)` detecta diretórios de forma portável (`stat` + `S_ISDIR` em POSIX; `GetFileAttributesA` no Windows), garantindo rejeição imediata em qualquer sistema de arquivos.
+  - `lzw_same_file(a, b)` informa se dois caminhos apontam para o **mesmo arquivo físico**, impedindo que a abertura da saída com `"wb"` trunque a entrada antes da leitura.
+- **Por que não `strcmp`**: `a.txt`, `./a.txt`, `dir/../a.txt`, `A.TXT` (Windows), links simbólicos e *hard links* referem-se ao mesmo arquivo com textos diferentes.
+- **Implementação portável** (selecionada em tempo de compilação por `#if defined(_WIN32)`):
+  - **POSIX (Ubuntu)**: `stat()` em ambos os caminhos e comparação de `(st_dev, st_ino)`; `_POSIX_C_SOURCE 200809L` é definido no início do arquivo para expor `stat()` sob `-std=c11`.
+  - **Windows (MinGW)**: `CreateFileA` (apenas atributos) + `GetFileInformationByHandle()` e comparação de `(dwVolumeSerialNumber, nFileIndexHigh, nFileIndexLow)`; se algum arquivo não puder ser consultado, recorre à comparação de `GetFullPathNameA` sem distinção de maiúsculas.
+  - Se algum caminho não existir (ex.: saída ainda não criada), retorna `false`.
+
 ---
 
 ## 4. Estratégia de Testes e Validação
@@ -138,5 +151,5 @@ O projeto conta com scripts automatizados (`tests/run_tests.sh` para Linux e `te
    - Padrão patológico com caso KwKwK recorrente (`ABABABA`).
    - Byte único repetido com **8 MB** (`> 7.374.720` bytes) para realmente saturar as 4.096 entradas e ativar o congelamento do dicionário.
    - Arquivos redundantes (texto, código-fonte, BMP), comprimidos/alta entropia (ZIP, PDF, binário aleatório) e arquivo de 20 MB com verificação do limite de 60 segundos.
-3. **Validação de CLI, `--debug` e Arquivos Malformados**: Parâmetros incorretos, diretórios, entradas iguais às saídas, arquivos `.lzw` corrompidos e verificação do rastro de `--debug`.
+3. **Validação de CLI, `--debug` e Arquivos Malformados**: Parâmetros incorretos, diretórios, entradas iguais às saídas (inclusive via caminhos equivalentes, links simbólicos e *hard links*), arquivos `.lzw` corrompidos e verificação do rastro de `--debug`.
 

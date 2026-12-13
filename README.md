@@ -10,6 +10,7 @@
 ## 1. Identificação da Equipe
 
 | Nome do Componente | Matrícula | E-mail |
+| :--- | :--- | :--- |
 | Thales de Carvalho | 224116490 | thalesc@ufba.br |
 | Vitor Renato       | 222217109 | vitorrenato@ufba.br |
 
@@ -31,6 +32,7 @@ eda2-projeto-lzw/
 │   ├── common.h              # Constantes globais, LzwHeader (LE), LzwStrategy, LzwConfig
 │   ├── main.c                # Parsing e validação da interface CLI
 │   ├── bitio.h / bitio.c     # Empacotamento e leitura de bits (MSB-first)
+│   ├── fileutil.h / .c       # Detecção portável de entrada == saída (POSIX / Windows)
 │   ├── lzw_debug.h / .c      # Formatação legível do rastro --debug
 │   ├── lzw_hash.h / .c       # Tabela Hash O(1) do codificador
 │   ├── lzw_dict.h / .c       # Vetor direto O(1) do decodificador
@@ -96,7 +98,9 @@ O `Makefile` utiliza `-Wall -Wextra -O3 -std=c11 -I./src -MMD -MP`, garantindo r
 ./lzw_tool --debug --desc teste.lzw teste_restaurado.txt
 ```
 
-> **Tratamento de Erros e Robustez:** Qualquer invocação com quantidade incorreta de argumentos, `--debug` fora de posição, modo desconhecido, arquivo inexistente, diretório passado como arquivo de entrada, caminhos de entrada e saída idênticos ou arquivo `.lzw` corrompido/truncado imprime mensagem diagnóstica em `stderr`, remove eventuais saídas parciais e retorna código de saída `1`.
+> **Tratamento de Erros e Robustez:** Qualquer invocação com quantidade incorreta de argumentos, `--debug` fora de posição, modo desconhecido, arquivo inexistente, diretório passado como arquivo de entrada, caminhos de entrada e saída que apontem para o mesmo arquivo físico ou arquivo `.lzw` corrompido/truncado imprime mensagem diagnóstica em `stderr`, remove eventuais saídas parciais e retorna código de saída `1`.
+>
+> A verificação de entrada == saída (`src/fileutil.c`) compara a **identidade física** do arquivo, e não apenas o texto dos caminhos: em Linux usa `stat()` e compara `(st_dev, st_ino)`; no Windows usa `GetFileInformationByHandle()` e compara `(volume, file index)`. Assim, variações como `a.txt` / `./a.txt` / `dir/../a.txt`, links simbólicos, *hard links* e diferenças de maiúsculas no Windows são rejeitadas antes que a saída seja aberta com `"wb"` (o que truncaria a entrada e destruiria os dados).
 
 ---
 
@@ -228,7 +232,7 @@ Quando uma entrada atinge 4.096 entradas durante a execução com `--debug`, amb
 A taxa de compressão é calculada conforme a especificação:
 $$\text{Taxa de Compressão} = \frac{\text{Tamanho Comprimido}}{\text{Tamanho Original}}$$
 
-Nossa bateria de testes ([tests/run_tests.sh](file:///home/mybot/Documents/UFBA/EDA2LZWProj/eda2-projeto-lzw/tests/run_tests.sh), acionada por `make test`) gera e valida todas as categorias da Seção 4 com verificação byte a byte (`cmp` e `md5sum`) e limite máximo de 60 segundos por operação. Ao passar a flag `-o [arquivo.txt]` (por padrão `tests/resultado_testes.txt`), o script grava toda a saída e as linhas em Markdown em arquivo texto. Abaixo estão as medições reais obtidas na execução completa (`make test OUT=tests/resultado_testes.txt`):
+Nossa bateria de testes ([tests/run_tests.sh](tests/run_tests.sh), acionada por `make test`) gera e valida todas as categorias da Seção 4 com verificação byte a byte (`cmp` e `md5sum`) e limite máximo de 60 segundos por operação. Ao passar a flag `-o [arquivo.txt]` (por padrão `tests/resultado_testes.txt`), o script grava toda a saída e as linhas em Markdown em arquivo texto. Abaixo estão as medições reais obtidas na execução completa (`make test OUT=tests/resultado_testes.txt`):
 
 | Categoria               | Arquivo de Teste    | Tamanho Original | Tamanho Comprimido | Taxa (Comp / Orig)     | Tempo (Com / Desc) | Integridade (`cmp` / `md5sum`) |
 | :---                    | :---                | :---:            | :---:              | :---:                  | :---:              | :---:                          |

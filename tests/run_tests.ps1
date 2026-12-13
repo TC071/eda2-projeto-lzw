@@ -7,6 +7,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Quando o Windows PowerShell 5.1 e chamado de dentro de uma sessao do PowerShell 7 (pwsh),
+# PSModulePath pode apontar primeiro para os modulos do PS7 e quebrar cmdlets como Get-FileHash.
+if ($PSVersionTable.PSEdition -eq "Desktop" -and $PSHOME) {
+    $ps5Modules = Join-Path $PSHOME "Modules"
+    $env:PSModulePath = "$ps5Modules;$env:PSModulePath"
+}
+
 if ($OutFile -ne "") {
     $parent = Split-Path -Parent $OutFile
     if ($parent -and -not (Test-Path $parent)) {
@@ -120,6 +127,44 @@ if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -eq (Get-FileHash $debugRest 
     Write-Host "FALHA no modo debug!" -ForegroundColor Red
     exit 1
 }
+
+# 7. Mesmo arquivo fisico com caminhos diferentes (./, ..\, barras, maiusculas):
+#    deve falhar SEM truncar/destruir o arquivo de entrada
+Write-Host "--------------------------------------------------"
+Write-Host "Testando protecao entrada == saida (caminhos equivalentes)..."
+$samePath = Join-Path $TMP_DIR "mesmo.txt"
+$sameLzw = Join-Path $TMP_DIR "mesmo.lzw"
+Copy-Item $abaPath $samePath
+& $TOOL --com $abaPath $sameLzw
+$sameCases = @(
+    @("--com", $samePath, $samePath),
+    @("--com", $samePath, ".\$samePath"),
+    @("--com", $samePath, ($samePath -replace '\\', '/')),
+    @("--com", $samePath, "src\..\$samePath"),
+    @("--com", $samePath, $samePath.ToUpper()),
+    @("--desc", $sameLzw, ".\$sameLzw")
+)
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"  # stderr esperado nao deve abortar o script (PowerShell 5.1)
+foreach ($case in $sameCases) {
+    & $TOOL $case[0] $case[1] $case[2] 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "FALHA: '$($case -join ' ')' deveria ser rejeitado!" -ForegroundColor Red
+        exit 1
+    }
+}
+$ErrorActionPreference = $prevEap
+if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -ne (Get-FileHash $samePath -Algorithm SHA256).Hash) {
+    Write-Host "FALHA: arquivo de entrada foi alterado!" -ForegroundColor Red
+    exit 1
+}
+$sameCheck = Join-Path $TMP_DIR "mesmo_check.txt"
+& $TOOL --desc $sameLzw $sameCheck
+if ((Get-FileHash $abaPath -Algorithm SHA256).Hash -ne (Get-FileHash $sameCheck -Algorithm SHA256).Hash) {
+    Write-Host "FALHA: arquivo comprimido foi alterado!" -ForegroundColor Red
+    exit 1
+}
+Write-Host "Protecao entrada == saida: OK!" -ForegroundColor Green
 
 # Limpeza
 Remove-Item -Recurse -Force $TMP_DIR

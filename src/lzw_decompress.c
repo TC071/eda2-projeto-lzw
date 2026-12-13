@@ -1,5 +1,6 @@
 #include "lzw_decompress.h"
 #include "bitio.h"
+#include "fileutil.h"
 #include "lzw_debug.h"
 #include "lzw_dict.h"
 #include <stdio.h>
@@ -12,7 +13,19 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         return false;
     }
 
-    if (strcmp(input_path, output_path) == 0) {
+    if (lzw_is_directory(input_path)) {
+        fprintf(stderr, "Erro: O caminho de entrada e um diretorio: %s\n", input_path);
+        return false;
+    }
+
+    if (lzw_is_directory(output_path)) {
+        fprintf(stderr, "Erro: O caminho de saida e um diretorio: %s\n", output_path);
+        return false;
+    }
+
+    /* Compara a identidade física (inode / file index), não apenas o texto dos caminhos:
+       abrir a saída com "wb" truncaria a entrada caso fossem o mesmo arquivo. */
+    if (lzw_same_file(input_path, output_path)) {
         fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
         return false;
     }
@@ -178,16 +191,23 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
             return false;
         }
 
+        if (seq_len > remaining_bytes) {
+            fprintf(stderr, "Erro: Arquivo comprimido malformado (sequencia decodificada excede tamanho original declarado).\n");
+            fclose(in);
+            fclose(out);
+            remove(output_path);
+            return false;
+        }
+
         /* Escreve a sequência no arquivo de saída */
-        size_t bytes_to_write = (seq_len < remaining_bytes) ? seq_len : (size_t)remaining_bytes;
-        if (fwrite(seq_buffer, 1, bytes_to_write, out) != bytes_to_write) {
+        if (fwrite(seq_buffer, 1, seq_len, out) != seq_len) {
             fprintf(stderr, "Erro ao escrever dados descomprimidos.\n");
             fclose(in);
             fclose(out);
             remove(output_path);
             return false;
         }
-        remaining_bytes -= bytes_to_write;
+        remaining_bytes -= seq_len;
         step++;
 
         /* Adiciona nova entrada no dicionário */
@@ -196,7 +216,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
 
         if (debug) {
             char str_seq_fmt[64];
-            lzw_debug_format_string(seq_buffer, bytes_to_write, str_seq_fmt, sizeof(str_seq_fmt));
+            lzw_debug_format_string(seq_buffer, seq_len, str_seq_fmt, sizeof(str_seq_fmt));
 
             if (added) {
                 uint8_t entry_buf[LZW_MAX_CODES];

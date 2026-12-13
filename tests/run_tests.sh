@@ -309,12 +309,42 @@ expect_fail() {
     fi
 }
 
+mkdir -p "$TMP_DIR/dir_vazio"
 expect_fail "Sem argumentos"                  "$TOOL"
 expect_fail "Modo inválido"                   "$TOOL" --invalido "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
 expect_fail "Ordem --debug incorreta"         "$TOOL" --com --debug "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
 expect_fail "Arquivo inexistente"             "$TOOL" --com "$TMP_DIR/nao_existe.txt" "$TMP_DIR/x.lzw"
-expect_fail "Diretório como entrada"          "$TOOL" --com src "$TMP_DIR/x.lzw"
+expect_fail "Diretório como entrada (--com)"  "$TOOL" --com src "$TMP_DIR/x.lzw"
+expect_fail "Diretório vazio (--com)"         "$TOOL" --com "$TMP_DIR/dir_vazio" "$TMP_DIR/x.lzw"
+expect_fail "Diretório como entrada (--desc)" "$TOOL" --desc src "$TMP_DIR/x.out"
+expect_fail "Diretório como saída"            "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/dir_vazio"
 expect_fail "Entrada igual a saída"           "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/abababa.txt"
+
+# Mesmo arquivo físico com caminhos textualmente diferentes (./, ../, symlink, hard link):
+# deve falhar SEM truncar/destruir o arquivo de entrada.
+cp "$TMP_DIR/abababa.txt" "$TMP_DIR/mesmo.txt"
+"$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/mesmo.lzw"
+expect_fail "Mesmo arquivo via ./"            "$TOOL" --com "$TMP_DIR/mesmo.txt" "./$TMP_DIR/mesmo.txt"
+expect_fail "Mesmo arquivo via ../"           "$TOOL" --com "$TMP_DIR/mesmo.txt" "src/../$TMP_DIR/mesmo.txt"
+expect_fail "Desc: mesmo arquivo via ./"      "$TOOL" --desc "$TMP_DIR/mesmo.lzw" "./$TMP_DIR/mesmo.lzw"
+if ln -sf "mesmo.txt" "$TMP_DIR/mesmo_symlink.txt" 2>/dev/null; then
+    expect_fail "Mesmo arquivo via symlink"       "$TOOL" --com "$TMP_DIR/mesmo.txt" "$TMP_DIR/mesmo_symlink.txt"
+fi
+if ln -f "$TMP_DIR/mesmo.txt" "$TMP_DIR/mesmo_hardlink.txt" 2>/dev/null; then
+    expect_fail "Mesmo arquivo via hard link"     "$TOOL" --com "$TMP_DIR/mesmo.txt" "$TMP_DIR/mesmo_hardlink.txt"
+fi
+if ln -sf "mesmo.lzw" "$TMP_DIR/mesmo_symlink.lzw" 2>/dev/null; then
+    expect_fail "Desc: mesmo arquivo via symlink" "$TOOL" --desc "$TMP_DIR/mesmo.lzw" "$TMP_DIR/mesmo_symlink.lzw"
+fi
+if ! cmp -s "$TMP_DIR/abababa.txt" "$TMP_DIR/mesmo.txt"; then
+    echo "ERRO: arquivo de entrada foi alterado ao usar caminho equivalente como saída!"
+    exit 1
+fi
+"$TOOL" --desc "$TMP_DIR/mesmo.lzw" "$TMP_DIR/mesmo_check.txt"
+if ! cmp -s "$TMP_DIR/abababa.txt" "$TMP_DIR/mesmo_check.txt"; then
+    echo "ERRO: arquivo comprimido foi alterado ao usar caminho equivalente como saída!"
+    exit 1
+fi
 
 # Gera arquivos malformados a partir de um .lzw válido
 "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/valid.lzw"
@@ -338,16 +368,19 @@ b = bytearray(valid); b[16] = 0x10; b[17] = 0x00; open('$TMP_DIR/bad_first.lzw',
 # 8. Código fora do dicionário (> dict.size): segundo código = 300 (0x12C) quando dict.size = 256
 # Primeiro código = 65 (0x041), segundo = 300 (0x12C) => bytes: 0x04, 0x11, 0x2C
 b = bytearray(valid); b[16:19] = bytes([0x04, 0x11, 0x2C]); open('$TMP_DIR/bad_code.lzw', 'wb').write(b)
+# 9. original_size menor que a sequência decodificada (6 em vez de 7 para ABABABA)
+b = bytearray(valid); b[8] = 6; open('$TMP_DIR/bad_orig_small.lzw', 'wb').write(b)
 "
 
-expect_fail "Magic inválido"              "$TOOL" --desc "$TMP_DIR/bad_magic.lzw"  "$TMP_DIR/bad.out"
-expect_fail "Cabeçalho truncado"          "$TOOL" --desc "$TMP_DIR/short_hdr.lzw"  "$TMP_DIR/bad.out"
-expect_fail "bit_width inválido"          "$TOOL" --desc "$TMP_DIR/bad_bits.lzw"   "$TMP_DIR/bad.out"
-expect_fail "strategy inválida"           "$TOOL" --desc "$TMP_DIR/bad_strat.lzw"  "$TMP_DIR/bad.out"
-expect_fail "reserved inválido"           "$TOOL" --desc "$TMP_DIR/bad_res.lzw"    "$TMP_DIR/bad.out"
-expect_fail "Payload truncado"            "$TOOL" --desc "$TMP_DIR/trunc_data.lzw" "$TMP_DIR/bad.out"
-expect_fail "Primeiro código >= 256"      "$TOOL" --desc "$TMP_DIR/bad_first.lzw"  "$TMP_DIR/bad.out"
-expect_fail "Código > tamanho dicionário" "$TOOL" --desc "$TMP_DIR/bad_code.lzw"   "$TMP_DIR/bad.out"
+expect_fail "Magic inválido"              "$TOOL" --desc "$TMP_DIR/bad_magic.lzw"      "$TMP_DIR/bad.out"
+expect_fail "Cabeçalho truncado"          "$TOOL" --desc "$TMP_DIR/short_hdr.lzw"      "$TMP_DIR/bad.out"
+expect_fail "bit_width inválido"          "$TOOL" --desc "$TMP_DIR/bad_bits.lzw"       "$TMP_DIR/bad.out"
+expect_fail "strategy inválida"           "$TOOL" --desc "$TMP_DIR/bad_strat.lzw"      "$TMP_DIR/bad.out"
+expect_fail "reserved inválido"           "$TOOL" --desc "$TMP_DIR/bad_res.lzw"        "$TMP_DIR/bad.out"
+expect_fail "Payload truncado"            "$TOOL" --desc "$TMP_DIR/trunc_data.lzw"     "$TMP_DIR/bad.out"
+expect_fail "Primeiro código >= 256"      "$TOOL" --desc "$TMP_DIR/bad_first.lzw"      "$TMP_DIR/bad.out"
+expect_fail "Código > tamanho dicionário" "$TOOL" --desc "$TMP_DIR/bad_code.lzw"       "$TMP_DIR/bad.out"
+expect_fail "original_size inconsistente" "$TOOL" --desc "$TMP_DIR/bad_orig_small.lzw" "$TMP_DIR/bad.out"
 echo "Tratamento de erros CLI e arquivos malformados: OK!"
 
 echo "======================================================================"

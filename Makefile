@@ -12,6 +12,7 @@ TARGET := lzw_tool
 # Fontes, Objetos e Dependencias
 SRCS := src/main.c \
         src/bitio.c \
+        src/fileutil.c \
         src/lzw_debug.c \
         src/lzw_hash.c \
         src/lzw_dict.c \
@@ -20,6 +21,10 @@ SRCS := src/main.c \
 
 OBJS := $(SRCS:.c=.o)
 DEPS := $(OBJS:.o=.d)
+
+ifeq ($(OS),Windows_NT)
+SHELL := cmd.exe
+endif
 
 .PHONY: all clean test
 
@@ -36,6 +41,7 @@ $(TARGET): $(OBJS)
 clean:
 ifeq ($(OS),Windows_NT)
 	@if exist lzw_tool.exe del /Q /F lzw_tool.exe
+	@if exist lzw_tool del /Q /F lzw_tool
 	@if exist tests\tmp rmdir /S /Q tests\tmp
 	@for %%f in ($(subst /,\,$(OBJS)) $(subst /,\,$(DEPS))) do @if exist "%%f" del /Q /F "%%f"
 else
@@ -44,7 +50,7 @@ endif
 
 test: $(TARGET)
 ifeq ($(OS),Windows_NT)
-	@powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 $(if $(OUT),-o "$(OUT)",)
+	@set "PSModulePath=" && powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1 $(if $(OUT),-o "$(OUT)",)
 else
 	@bash tests/run_tests.sh $(if $(OUT),-o "$(OUT)",)
 endif
