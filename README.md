@@ -1,9 +1,10 @@
 # Compressão de Dados — Algoritmo LZW (`lzw_tool`)
 
 **Universidade Federal da Bahia (UFBA)**  
-**Instituto de Computação (IC) — Departamento de Ciência da Computação (DCC)**  
+**Instituto de Computação (IC) — Bacharelado de Ciência da Computação (BCC)**  
 **MATA54 — Algoritmos e Estruturas de Dados II (2026.2)**  
 **Docente:** Prof. George Lima
+**Repositório:** https://github.com/TC071/eda2-projeto-lzw
 
 ---
 
