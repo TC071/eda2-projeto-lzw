@@ -36,8 +36,8 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
         return false;
     }
 
-    if (strcmp(input_path, output_path) == 0) {
-        fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
+    if (lzw_paths_are_same(input_path, output_path)) {
+        fprintf(stderr, "Erro: O arquivo de entrada e de saida apontam para o mesmo arquivo.\n");
         return false;
     }
 
@@ -48,20 +48,13 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
     }
     setvbuf(in, NULL, _IOFBF, LZW_IO_BUFFER_SIZE);
 
-    /* Determina o tamanho do arquivo original */
-    if (fseek(in, 0, SEEK_END) != 0) {
+    /* Determina o tamanho do arquivo original em 64 bits */
+    uint64_t original_size = 0;
+    if (!lzw_get_file_size(in, &original_size)) {
         fprintf(stderr, "Erro ao determinar tamanho do arquivo de entrada.\n");
         fclose(in);
         return false;
     }
-    long file_size_long = ftell(in);
-    if (file_size_long < 0) {
-        fprintf(stderr, "Erro ao obter tamanho do arquivo de entrada.\n");
-        fclose(in);
-        return false;
-    }
-    uint64_t original_size = (uint64_t)file_size_long;
-    rewind(in);
 
     /* Valida leitura do primeiro byte antes de criar o arquivo de saída (evita falha silenciosa em diretórios) */
     int first_byte = EOF;
@@ -147,11 +140,13 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
 
     uint16_t next_code = LZW_FIRST_DICT_CODE;
     uint64_t step = 0;
+    uint64_t bytes_read = 1;
 
     uint16_t prefix = (uint16_t)first_byte;
     int c;
 
     while ((c = fgetc(in)) != EOF) {
+        bytes_read++;
         uint8_t suffix = (uint8_t)c;
         uint16_t found_code = 0;
 
@@ -229,6 +224,17 @@ bool lzw_compress_file(const char *input_path, const char *output_path, bool deb
 
     if (ferror(in)) {
         fprintf(stderr, "Erro de leitura durante a compressao do arquivo de entrada.\n");
+        free(ht);
+        if (dd) free(dd);
+        fclose(in);
+        fclose(out);
+        remove(output_path);
+        return false;
+    }
+
+    if (bytes_read != original_size) {
+        fprintf(stderr, "Erro: Quantidade de bytes lidos (%llu) difere do tamanho original (%llu).\n",
+                (unsigned long long)bytes_read, (unsigned long long)original_size);
         free(ht);
         if (dd) free(dd);
         fclose(in);

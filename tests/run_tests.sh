@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Script de validação e testes automatizados para o lzw_tool
-# Cobre casos de borda, categorias da Seção 4, desempenho (<60s), aliases CLI, --debug e arquivos malformados.
+# Cobre casos de borda, categorias da Seção 4 (BMP, JPG, PDF, ZIP), desempenho (<60s), --debug e arquivos malformados.
 # Uso: bash tests/run_tests.sh [-o [arquivo_saida.txt]]
 
 set -euo pipefail
@@ -191,7 +191,63 @@ with open('$TMP_DIR/amostra.bmp', 'wb') as f:
     f.write(header + dib + row * h)
 "
 
-# 1.6 Arquivo ZIP (alta entropia / já comprimido)
+# 1.6 Imagem JPG baseline JFIF válida (gerada em Python puro sem dependências externas)
+python3 - "$TMP_DIR/foto_teste.jpg" << 'EOF'
+import struct, random, sys
+
+rng = random.Random(2026)
+w, h = 256, 256
+soi = b'\xFF\xD8'
+app0 = b'\xFF\xE0' + struct.pack('>H5sBBBHHBB', 16, b'JFIF\x00', 1, 1, 1, 72, 72, 0, 0)
+dqt = b'\xFF\xDB' + struct.pack('>HB', 67, 0) + bytes([16] * 64)
+sof0 = b'\xFF\xC0' + struct.pack('>HBHHBBBB', 11, 8, h, w, 1, 1, 0x11, 0)
+bits = bytes([0, 0, 7, 1] + [0] * 12)
+dc_vals = bytes([0, 1, 2, 3, 4, 5, 6, 7])
+ac_vals = bytes([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x14])
+dht_dc = b'\xFF\xC4' + struct.pack('>HB', 3 + 16 + len(dc_vals), 0x00) + bits + dc_vals
+dht_ac = b'\xFF\xC4' + struct.pack('>HB', 3 + 16 + len(ac_vals), 0x10) + bits + ac_vals
+sos = b'\xFF\xDA' + struct.pack('>HBBBBB', 8, 1, 1, 0x00, 0, 63) + b'\x00'
+
+buf = 0
+nbits = 0
+scan = bytearray()
+for _ in range((w // 8) * (h // 8)):
+    cat = rng.randint(1, 6)
+    amp = rng.getrandbits(cat)
+    buf = (buf << (3 + cat)) | (cat << cat) | amp
+    nbits += 3 + cat
+    for _ in range(45):
+        sz = rng.randint(3, 6)
+        amp = rng.getrandbits(sz)
+        buf = (buf << (3 + sz)) | (sz << sz) | amp
+        nbits += 3 + sz
+        while nbits >= 8:
+            nbits -= 8
+            b = (buf >> nbits) & 0xFF
+            scan.append(b)
+            if b == 0xFF:
+                scan.append(0x00)
+    buf = (buf << 3)
+    nbits += 3
+    while nbits >= 8:
+        nbits -= 8
+        b = (buf >> nbits) & 0xFF
+        scan.append(b)
+        if b == 0xFF:
+            scan.append(0x00)
+
+if nbits > 0:
+    pad = (1 << (8 - nbits)) - 1
+    b = ((buf << (8 - nbits)) | pad) & 0xFF
+    scan.append(b)
+    if b == 0xFF:
+        scan.append(0x00)
+
+with open(sys.argv[1], 'wb') as f:
+    f.write(soi + app0 + dqt + sof0 + dht_dc + dht_ac + sos + bytes(scan) + b'\xFF\xD9')
+EOF
+
+# 1.7 Arquivo ZIP (alta entropia / já comprimido)
 python3 -c "
 import zipfile, random
 rng = random.Random(42)
@@ -200,7 +256,7 @@ with zipfile.ZipFile('$TMP_DIR/pacote.zip', 'w', compression=zipfile.ZIP_DEFLATE
     zf.writestr('dados.bin', payload)
 "
 
-# 1.7 Binário incompressível (1 MB pseudoaleatório determinístico)
+# 1.8 Binário incompressível (1 MB pseudoaleatório determinístico)
 python3 -c "
 import random
 rng = random.Random(12345)
@@ -209,7 +265,7 @@ with open('$TMP_DIR/aleatorio_1mb.bin', 'wb') as f:
     f.write(data)
 "
 
-# 1.8 Arquivo grande (20 MB) misto saturando dicionário várias vezes
+# 1.9 Arquivo grande (20 MB): volume equivalente a múltiplos preenchimentos; enche as 4096 entradas e opera em regime congelado (FREEZE)
 python3 -c "
 import random
 rng = random.Random(99)
@@ -247,6 +303,7 @@ run_test "Borda: Repetido 8MB"   "repetido_8mb.bin"  "$TMP_DIR/repetido_8mb.bin"
 run_test "Redundante: Texto"     "texto_grande.txt"  "$TMP_DIR/texto_grande.txt"  "0.50"
 run_test "Redundante: Codigo"    "codigo_fonte.c"    "$TMP_DIR/codigo_fonte.c"    "0.50"
 run_test "Redundante: BMP"       "amostra.bmp"       "$TMP_DIR/amostra.bmp"       "0.50"
+run_test "Comprimido: JPG"       "foto_teste.jpg"    "$TMP_DIR/foto_teste.jpg"    "1.55"
 run_test "Comprimido: ZIP"       "pacote.zip"        "$TMP_DIR/pacote.zip"        "1.55"
 if [ -f "docs/mata54-lzw-especificacao.pdf" ]; then
     run_test "Comprimido: PDF"   "especificacao.pdf" "docs/mata54-lzw-especificacao.pdf" "1.55"
@@ -254,17 +311,7 @@ fi
 run_test "Alta Entropia: Bin"    "aleatorio_1mb.bin" "$TMP_DIR/aleatorio_1mb.bin" "1.55"
 run_test "Borda: Grande 20MB"    "arquivo_20mb.bin"  "$TMP_DIR/arquivo_20mb.bin"
 
-echo "--- 3. Testando aliases CLI (-c, --c, -d, --d) ---"
-"$TOOL" -c "$TMP_DIR/abababa.txt" "$TMP_DIR/alias1.lzw"
-"$TOOL" -d "$TMP_DIR/alias1.lzw" "$TMP_DIR/alias1.txt"
-cmp -s "$TMP_DIR/abababa.txt" "$TMP_DIR/alias1.txt"
-
-"$TOOL" --c "$TMP_DIR/abababa.txt" "$TMP_DIR/alias2.lzw"
-"$TOOL" --d "$TMP_DIR/alias2.lzw" "$TMP_DIR/alias2.txt"
-cmp -s "$TMP_DIR/abababa.txt" "$TMP_DIR/alias2.txt"
-echo "Aliases CLI (-c, --c, -d, --d): OK!"
-
-echo "--- 4. Testando Modo Debug (--debug) e evento de Congelamento ---"
+echo "--- 3. Testando Modo Debug (--debug), escapes e evento de Congelamento ---"
 "$TOOL" --debug --com "$TMP_DIR/abababa.txt" "$TMP_DIR/debug_aba.lzw" > "$TMP_DIR/debug_com.log"
 "$TOOL" --debug --desc "$TMP_DIR/debug_aba.lzw" "$TMP_DIR/debug_aba.txt" > "$TMP_DIR/debug_desc.log"
 cmp -s "$TMP_DIR/abababa.txt" "$TMP_DIR/debug_aba.txt"
@@ -273,6 +320,12 @@ grep -q '256 = (65,' "$TMP_DIR/debug_com.log"
 grep -q '257 = (66,' "$TMP_DIR/debug_com.log"
 grep -q '258 = (256,' "$TMP_DIR/debug_com.log"
 grep -q '258 = (256,' "$TMP_DIR/debug_desc.log"
+
+# Verifica formatação consistente de '\n' e reticências '..."' em sequências longas no --debug
+python3 -c "open('$TMP_DIR/long_nl.txt', 'wb').write(b'A\n' + b'A' * 2500)"
+"$TOOL" --debug --com "$TMP_DIR/long_nl.txt" "$TMP_DIR/long_nl.lzw" > "$TMP_DIR/long_nl.log"
+grep -q "'\\\\n'" "$TMP_DIR/long_nl.log"
+grep -q '\.\.\."' "$TMP_DIR/long_nl.log"
 
 # Gera entrada pequena (~12 KB de pares distintos cíclicos) para saturar 4096 entradas rapidamente em modo --debug
 python3 -c "
@@ -288,9 +341,9 @@ with open('$TMP_DIR/satura_debug.bin', 'wb') as f:
 cmp -s "$TMP_DIR/satura_debug.bin" "$TMP_DIR/satura_debug.out"
 grep -q 'CONGELAMENTO' "$TMP_DIR/satura_com.log"
 grep -q 'CONGELAMENTO' "$TMP_DIR/satura_desc.log"
-echo "Modo Debug (ABABABA + Congelamento em 4096 entradas): OK!"
+echo "Modo Debug (ABABABA + escapes + truncamento ... + Congelamento em 4096 entradas): OK!"
 
-echo "--- 5. Testando erros de CLI e arquivos comprimidos malformados ---"
+echo "--- 4. Testando CLI estrita, proteção de inode e arquivos comprimidos malformados ---"
 expect_fail() {
     local desc="$1"
     shift
@@ -309,17 +362,34 @@ expect_fail() {
     fi
 }
 
+"$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/valid.lzw"
+"$TOOL" --com "$TMP_DIR/um_byte.txt" "$TMP_DIR/one_valid.lzw"
+"$TOOL" --com "$TMP_DIR/vazio.txt"   "$TMP_DIR/empty_valid.lzw"
+
 expect_fail "Sem argumentos"                  "$TOOL"
 expect_fail "Modo inválido"                   "$TOOL" --invalido "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
+expect_fail "Alias não especificado -c"       "$TOOL" -c "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
+expect_fail "Alias não especificado --c"      "$TOOL" --c "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
+expect_fail "Alias não especificado -d"       "$TOOL" -d "$TMP_DIR/valid.lzw" "$TMP_DIR/x.out"
+expect_fail "Alias não especificado --d"      "$TOOL" --d "$TMP_DIR/valid.lzw" "$TMP_DIR/x.out"
 expect_fail "Ordem --debug incorreta"         "$TOOL" --com --debug "$TMP_DIR/abababa.txt" "$TMP_DIR/x.lzw"
 expect_fail "Arquivo inexistente"             "$TOOL" --com "$TMP_DIR/nao_existe.txt" "$TMP_DIR/x.lzw"
 expect_fail "Diretório como entrada"          "$TOOL" --com src "$TMP_DIR/x.lzw"
-expect_fail "Entrada igual a saída"           "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/abababa.txt"
+expect_fail "Entrada igual a saída (literal)" "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/abababa.txt"
+expect_fail "Entrada igual a saída (via ./)"  "$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/./abababa.txt"
+if [ "$(cat "$TMP_DIR/abababa.txt")" != "ABABABA" ]; then
+    echo "ERRO: Arquivo de entrada foi destruído/truncado quando output apontava para o mesmo inode via ./!"
+    exit 1
+fi
+cp "$TMP_DIR/valid.lzw" "$TMP_DIR/valid_backup.lzw"
+expect_fail "Entrada igual a saída no --desc (via ./)" "$TOOL" --desc "$TMP_DIR/valid.lzw" "$TMP_DIR/./valid.lzw"
+cmp -s "$TMP_DIR/valid.lzw" "$TMP_DIR/valid_backup.lzw"
 
-# Gera arquivos malformados a partir de um .lzw válido
-"$TOOL" --com "$TMP_DIR/abababa.txt" "$TMP_DIR/valid.lzw"
+# Gera arquivos malformados a partir de arquivos .lzw válidos
 python3 -c "
 valid = bytearray(open('$TMP_DIR/valid.lzw', 'rb').read())
+one_valid = bytearray(open('$TMP_DIR/one_valid.lzw', 'rb').read())
+empty_valid = bytearray(open('$TMP_DIR/empty_valid.lzw', 'rb').read())
 
 # 1. Magic inválido
 b = bytearray(valid); b[0:4] = b'BAD!'; open('$TMP_DIR/bad_magic.lzw', 'wb').write(b)
@@ -336,19 +406,31 @@ open('$TMP_DIR/trunc_data.lzw', 'wb').write(valid[:16])
 # 7. Primeiro código >= 256 (0x100 = 256 => primeiros 12 bits = 0x10, 0x00)
 b = bytearray(valid); b[16] = 0x10; b[17] = 0x00; open('$TMP_DIR/bad_first.lzw', 'wb').write(b)
 # 8. Código fora do dicionário (> dict.size): segundo código = 300 (0x12C) quando dict.size = 256
-# Primeiro código = 65 (0x041), segundo = 300 (0x12C) => bytes: 0x04, 0x11, 0x2C
 b = bytearray(valid); b[16:19] = bytes([0x04, 0x11, 0x2C]); open('$TMP_DIR/bad_code.lzw', 'wb').write(b)
+# 9. original_size menor que os bytes decodificados (seq_len > remaining_bytes: original_size=3 para 'A','B','AB')
+b = bytearray(valid); b[8:16] = (3).to_bytes(8, 'little'); open('$TMP_DIR/bad_small_orig.lzw', 'wb').write(b)
+# 10. Bits de padding não-zero no último byte (1 código de 12 bits deixa 4 bits de padding em one_valid[17] & 0x0F)
+b = bytearray(one_valid); b[17] |= 0x05; open('$TMP_DIR/bad_padding.lzw', 'wb').write(b)
+# 11. Bytes extras (lixo) concatenados ao final de arquivo válido
+b = bytearray(valid) + b'\x99\xAA'; open('$TMP_DIR/bad_trailing.lzw', 'wb').write(b)
+# 12. Bytes extras após cabeçalho de arquivo vazio (original_size = 0)
+b = bytearray(empty_valid) + b'\x00'; open('$TMP_DIR/bad_empty_trailing.lzw', 'wb').write(b)
 "
 
-expect_fail "Magic inválido"              "$TOOL" --desc "$TMP_DIR/bad_magic.lzw"  "$TMP_DIR/bad.out"
-expect_fail "Cabeçalho truncado"          "$TOOL" --desc "$TMP_DIR/short_hdr.lzw"  "$TMP_DIR/bad.out"
-expect_fail "bit_width inválido"          "$TOOL" --desc "$TMP_DIR/bad_bits.lzw"   "$TMP_DIR/bad.out"
-expect_fail "strategy inválida"           "$TOOL" --desc "$TMP_DIR/bad_strat.lzw"  "$TMP_DIR/bad.out"
-expect_fail "reserved inválido"           "$TOOL" --desc "$TMP_DIR/bad_res.lzw"    "$TMP_DIR/bad.out"
-expect_fail "Payload truncado"            "$TOOL" --desc "$TMP_DIR/trunc_data.lzw" "$TMP_DIR/bad.out"
-expect_fail "Primeiro código >= 256"      "$TOOL" --desc "$TMP_DIR/bad_first.lzw"  "$TMP_DIR/bad.out"
-expect_fail "Código > tamanho dicionário" "$TOOL" --desc "$TMP_DIR/bad_code.lzw"   "$TMP_DIR/bad.out"
-echo "Tratamento de erros CLI e arquivos malformados: OK!"
+expect_fail "Magic inválido"                       "$TOOL" --desc "$TMP_DIR/bad_magic.lzw"          "$TMP_DIR/bad.out"
+expect_fail "Cabeçalho truncado"                   "$TOOL" --desc "$TMP_DIR/short_hdr.lzw"          "$TMP_DIR/bad.out"
+expect_fail "bit_width inválido"                   "$TOOL" --desc "$TMP_DIR/bad_bits.lzw"           "$TMP_DIR/bad.out"
+expect_fail "strategy inválida"                    "$TOOL" --desc "$TMP_DIR/bad_strat.lzw"          "$TMP_DIR/bad.out"
+expect_fail "reserved inválido"                    "$TOOL" --desc "$TMP_DIR/bad_res.lzw"            "$TMP_DIR/bad.out"
+expect_fail "Payload truncado"                     "$TOOL" --desc "$TMP_DIR/trunc_data.lzw"         "$TMP_DIR/bad.out"
+expect_fail "Primeiro código >= 256"               "$TOOL" --desc "$TMP_DIR/bad_first.lzw"          "$TMP_DIR/bad.out"
+expect_fail "Código > tamanho dicionário"          "$TOOL" --desc "$TMP_DIR/bad_code.lzw"           "$TMP_DIR/bad.out"
+expect_fail "Inconsistência seq_len > remaining"   "$TOOL" --desc "$TMP_DIR/bad_small_orig.lzw"     "$TMP_DIR/bad.out"
+expect_fail "Bits de padding não-zero"             "$TOOL" --desc "$TMP_DIR/bad_padding.lzw"        "$TMP_DIR/bad.out"
+expect_fail "Bytes extras ao final (trailing)"     "$TOOL" --desc "$TMP_DIR/bad_trailing.lzw"       "$TMP_DIR/bad.out"
+expect_fail "Bytes extras em arquivo vazio"        "$TOOL" --desc "$TMP_DIR/bad_empty_trailing.lzw" "$TMP_DIR/bad.out"
+[ ! -e "$TMP_DIR/bad.out" ] || { echo "ERRO: Arquivo de saída parcial não foi removido após erro!"; exit 1; }
+echo "Tratamento de CLI estrita, proteção de inode e arquivos malformados: OK!"
 
 echo "======================================================================"
 echo "             TODOS OS TESTES PASSARAM COM 100% DE SUCESSO!            "

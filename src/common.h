@@ -1,10 +1,20 @@
 #ifndef LZW_COMMON_H
 #define LZW_COMMON_H
 
+#if !defined(_POSIX_C_SOURCE) && (defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__)))
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__))
+#include <sys/stat.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,16 +41,14 @@ typedef enum {
     LZW_STRATEGY_RESET  = 1  /* Reservado para extensão futura (Reset do dicionário) */
 } LzwStrategy;
 
-/* Cabeçalho binário gravado no início do arquivo comprimido (16 bytes) */
-#pragma pack(push, 1)
+/* Cabeçalho binário gravado no início do arquivo comprimido (16 bytes naturalmente alinhados) */
 typedef struct {
-    char magic[4];           /* "LZW1" */
-    uint8_t bit_width;       /* Largura dos códigos (12) */
-    uint8_t strategy;        /* Estratégia de dicionário cheio (0=Freeze) */
-    uint16_t reserved;       /* Reservado para alinhamento / extensões futuras (0) */
-    uint64_t original_size;  /* Tamanho original do arquivo em bytes (descarte de padding) */
+    char magic[4];           /* "LZW1" (offset 0..3) */
+    uint8_t bit_width;       /* Largura dos códigos: 12 (offset 4) */
+    uint8_t strategy;        /* Estratégia de dicionário cheio: 0=Freeze (offset 5) */
+    uint16_t reserved;       /* Reservado: 0 (offset 6..7) */
+    uint64_t original_size;  /* Tamanho original em bytes (offset 8..15) */
 } LzwHeader;
-#pragma pack(pop)
 
 #if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(LzwHeader) == LZW_HEADER_SIZE, "LzwHeader deve ter exatamente 16 bytes");
@@ -91,6 +99,61 @@ static inline bool lzw_header_read(FILE *in, LzwHeader *header) {
     header->original_size = size;
 
     return true;
+}
+
+/* Verifica se dois caminhos referenciam o mesmo arquivo físico (evita truncar a própria entrada) */
+static inline bool lzw_paths_are_same(const char *path_a, const char *path_b) {
+    if (!path_a || !path_b) return false;
+    if (strcmp(path_a, path_b) == 0) return true;
+
+#if defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__))
+    struct stat st_a;
+    struct stat st_b;
+    if (stat(path_a, &st_a) == 0 && stat(path_b, &st_b) == 0) {
+        if (st_a.st_dev == st_b.st_dev && st_a.st_ino == st_b.st_ino) {
+            return true;
+        }
+    }
+#elif defined(_WIN32)
+    char resolved_a[_MAX_PATH];
+    char resolved_b[_MAX_PATH];
+    if (_fullpath(resolved_a, path_a, _MAX_PATH) != NULL &&
+        _fullpath(resolved_b, path_b, _MAX_PATH) != NULL) {
+        if (_stricmp(resolved_a, resolved_b) == 0) {
+            return true;
+        }
+    }
+#endif
+
+    return false;
+}
+
+/* Obtém o tamanho de um arquivo em 64 bits e reposiciona o cursor no início */
+static inline bool lzw_get_file_size(FILE *fp, uint64_t *out_size) {
+    if (!fp || !out_size) return false;
+
+#if defined(_WIN32)
+    if (_fseeki64(fp, 0, SEEK_END) != 0) return false;
+    __int64 pos = _ftelli64(fp);
+    if (pos < 0) return false;
+    if (_fseeki64(fp, 0, SEEK_SET) != 0) return false;
+    *out_size = (uint64_t)pos;
+    return true;
+#elif defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__))
+    if (fseeko(fp, 0, SEEK_END) != 0) return false;
+    off_t pos = ftello(fp);
+    if (pos < 0) return false;
+    if (fseeko(fp, 0, SEEK_SET) != 0) return false;
+    *out_size = (uint64_t)pos;
+    return true;
+#else
+    if (fseek(fp, 0, SEEK_END) != 0) return false;
+    long pos = ftell(fp);
+    if (pos < 0) return false;
+    if (fseek(fp, 0, SEEK_SET) != 0) return false;
+    *out_size = (uint64_t)pos;
+    return true;
+#endif
 }
 
 /* Modos de operação do programa */

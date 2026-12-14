@@ -12,8 +12,8 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         return false;
     }
 
-    if (strcmp(input_path, output_path) == 0) {
-        fprintf(stderr, "Erro: O arquivo de entrada e de saida nao podem ser iguais.\n");
+    if (lzw_paths_are_same(input_path, output_path)) {
+        fprintf(stderr, "Erro: O arquivo de entrada e de saida apontam para o mesmo arquivo.\n");
         return false;
     }
 
@@ -67,6 +67,20 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
 
     /* Caso de borda: arquivo original era vazio */
     if (header.original_size == 0) {
+        if (fgetc(in) != EOF) {
+            fprintf(stderr, "Erro: Arquivo comprimido malformado (dados excedentes para arquivo vazio).\n");
+            fclose(in);
+            fclose(out);
+            remove(output_path);
+            return false;
+        }
+        if (ferror(in)) {
+            fprintf(stderr, "Erro de leitura ao validar arquivo comprimido.\n");
+            fclose(in);
+            fclose(out);
+            remove(output_path);
+            return false;
+        }
         if (debug) {
             printf("[DEBUG] Arquivo original vazio (0 bytes). Descompressao concluida imediatamente.\n");
         }
@@ -178,16 +192,23 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
             return false;
         }
 
-        /* Escreve a sequência no arquivo de saída */
-        size_t bytes_to_write = (seq_len < remaining_bytes) ? seq_len : (size_t)remaining_bytes;
-        if (fwrite(seq_buffer, 1, bytes_to_write, out) != bytes_to_write) {
+        /* Valida consistência com o tamanho original declarado antes de gravar */
+        if ((uint64_t)seq_len > remaining_bytes) {
+            fprintf(stderr, "Erro: Arquivo comprimido malformado (dados decodificados excedem tamanho original).\n");
+            fclose(in);
+            fclose(out);
+            remove(output_path);
+            return false;
+        }
+
+        if (fwrite(seq_buffer, 1, seq_len, out) != seq_len) {
             fprintf(stderr, "Erro ao escrever dados descomprimidos.\n");
             fclose(in);
             fclose(out);
             remove(output_path);
             return false;
         }
-        remaining_bytes -= bytes_to_write;
+        remaining_bytes -= seq_len;
         step++;
 
         /* Adiciona nova entrada no dicionário */
@@ -196,7 +217,7 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
 
         if (debug) {
             char str_seq_fmt[64];
-            lzw_debug_format_string(seq_buffer, bytes_to_write, str_seq_fmt, sizeof(str_seq_fmt));
+            lzw_debug_format_string(seq_buffer, seq_len, str_seq_fmt, sizeof(str_seq_fmt));
 
             if (added) {
                 uint8_t entry_buf[LZW_MAX_CODES];
@@ -229,6 +250,31 @@ bool lzw_decompress_file(const char *input_path, const char *output_path, bool d
         }
 
         old_code = (uint16_t)new_code;
+    }
+
+    /* Valida bits residuais de padding e ausência de bytes extras após o fim do fluxo */
+    if (!bit_reader_validate_padding(&br)) {
+        fprintf(stderr, "Erro: Arquivo comprimido malformado (bits de padding invalidos no ultimo byte).\n");
+        fclose(in);
+        fclose(out);
+        remove(output_path);
+        return false;
+    }
+
+    if (fgetc(in) != EOF) {
+        fprintf(stderr, "Erro: Arquivo comprimido malformado (dados excedentes apos o fim do fluxo).\n");
+        fclose(in);
+        fclose(out);
+        remove(output_path);
+        return false;
+    }
+
+    if (ferror(in)) {
+        fprintf(stderr, "Erro de leitura ao verificar termino do arquivo comprimido.\n");
+        fclose(in);
+        fclose(out);
+        remove(output_path);
+        return false;
     }
 
     fclose(in);

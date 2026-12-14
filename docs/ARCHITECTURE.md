@@ -2,15 +2,15 @@
 
 ## 1. Visão Geral e Filosofia de Projeto
 
-O projeto `lzw_tool` foi concebido para atender à especificação do trabalho prático de **MATA54 - Algoritmos e Estruturas de Dados II (UFBA 2026.2)**.
+O projeto `lzw_tool` foi concebido para atender integralmente à especificação do trabalho prático de **MATA54 - Algoritmos e Estruturas de Dados II (UFBA 2026.2)**.
 
-### Filosofia: Performance em C vs. Abstração em C++
-O algoritmo LZW manipula fluxos contínuos de bytes, bitwise packing e constantes buscas em dicionário. Para garantir a meta de processar arquivos de até **20 MB em menos de 60 segundos**:
-1. **Núcleo em C puro (C11)**:
-   - Utilizado em todos os caminhos críticos: manipulação de bits (`bitio`), tabela hash com sondagem linear (`lzw_hash`), vetor de indexação direta (`lzw_dict`) e os laços de compressão/descompressão.
-   - **Vantagens**: zero indireção desnecessária de ponteiros, alocação estática ou única na inicialização (zero chamadas de `malloc` por byte), aproveitamento total das linhas de cache L1/L2 da CPU e ausência de overhead de runtimes (como vtables ou RTTI).
+### Filosofia: Performance em C11 Estrito e Interoperabilidade
+O algoritmo LZW manipula fluxos contínuos de bytes, empacotamento *bitwise* e constantes buscas em dicionário. Para processar arquivos de até **20 MB muito abaixo do limite de 60 segundos**:
+1. **Núcleo em C puro (C11 estrito, apenas `libc`)**:
+   - Utilizado em todos os caminhos críticos: manipulação de bits (`bitio`), tabela hash com sondagem linear (`lzw_hash`), vetor de indexação direta (`lzw_dict`), formatação de depuração (`lzw_debug`) e laços de compressão/descompressão.
+   - **Vantagens**: zero indireção desnecessária de ponteiros, alocação estática ou única na inicialização (zero chamadas de `malloc` por byte), aproveitamento das linhas de cache L1/L2 da CPU, *buffering* de E/S de 64 KB (`setvbuf`) e zero dependências externas.
 2. **Interoperabilidade com C++ (C++17)**:
-   - Todos os cabeçalhos exportam guardas `extern "C"`, permitindo que módulos mais extensos, frameworks de teste ou utilitários futuros de benchmarking/análise possam ser escritos em C++ moderno (`std::vector`, `std::chrono`, `std::filesystem`) sem afetar a performance do motor C.
+   - Todos os cabeçalhos exportam guardas `extern "C"`, permitindo integração direta com utilitários futuros em C++ sem afetar a performance do motor C11.
 
 ---
 
@@ -18,7 +18,7 @@ O algoritmo LZW manipula fluxos contínuos de bytes, bitwise packing e constante
 
 ```mermaid
 flowchart TD
-    CLI["CLI / main.c<br/>(Parsing de flags, --debug, --com, --desc)"] --> COMP["Compressor<br/>lzw_compress.c"]
+    CLI["CLI / main.c<br/>(Parsing estrito: --debug, --com, --desc)"] --> COMP["Compressor<br/>lzw_compress.c"]
     CLI --> DECOMP["Descompressor<br/>lzw_decompress.c"]
 
     subgraph "Compressão"
@@ -27,20 +27,20 @@ flowchart TD
     end
 
     subgraph "Descompressão"
-        DECOMP --> BREAD["BitReader<br/>bitio.c<br/>MSB-First Bit Unpacking"]
+        DECOMP --> BREAD["BitReader<br/>bitio.c<br/>MSB-First Unpacking + Validação Padding"]
         DECOMP --> DICT["Vetor Direto<br/>lzw_dict.c<br/>Indexação O(1) + Cache first_char"]
     end
 
     subgraph "Compartilhado"
         DEBUG["Formatador Debug<br/>lzw_debug.c"]
-        HDR["Serialização Header LE<br/>common.h"]
+        HDR["Header LE + Helpers 64-bit / Inode<br/>common.h"]
     end
 
     COMP --> DEBUG
     DECOMP --> DEBUG
     COMP --> HDR
     DECOMP --> HDR
-    COMP --> OUT_LZW[("Arquivo .lzw<br/>(Header + Bitstream)")]
+    COMP --> OUT_LZW[("Arquivo .lzw<br/>(Header 16B + Bitstream)")]
     OUT_LZW --> DECOMP
 ```
 
@@ -49,94 +49,67 @@ flowchart TD
 ## 3. Especificação dos Módulos
 
 ### 3.1. Módulo Comum (`src/common.h`)
-- **Responsabilidade**: Centraliza constantes globais, tipos de dados, enums e a definição do cabeçalho binário do arquivo.
+- **Responsabilidade**: Centraliza constantes globais, tipos, serialização little-endian do cabeçalho e utilitários portáveis de sistema de arquivos.
 - **Definições-chave**:
-  - `LZW_MAGIC`: Identificador de 4 bytes `"LZW1"`.
-  - `LZW_HEADER_SIZE`: 16 bytes (`lzw_header_write` / `lzw_header_read` serializam explicitamente em little-endian, com `_Static_assert` em C11).
-  - `LZW_IO_BUFFER_SIZE`: Buffer de E/S de 64 KB aplicado via `setvbuf` para acelerar operações em arquivos de até 20 MB.
-  - `LZW_DEFAULT_BITS`: Largura fixa de 12 bits.
-  - `LZW_MAX_CODES`: $2^{12} = 4096$ códigos máximos.
-  - `LZW_ROOT_CODES`: 256 códigos base (bytes isolados `0x00` a `0xFF`).
-  - `LzwHeader`: Estrutura empacotada de 16 bytes:
+  - `LZW_MAGIC`: Identificador de 4 bytes `"LZW1"` (`0x4C 0x5A 0x57 0x31`).
+  - `LZW_HEADER_SIZE`: 16 bytes (`lzw_header_write` / `lzw_header_read` serializam byte a byte em little-endian, com `_Static_assert(sizeof(LzwHeader) == 16, ...)` em C11 puro, sem pragmas não-padrão).
+  - `LZW_IO_BUFFER_SIZE`: Buffer de E/S de 64 KB aplicado via `setvbuf`.
+  - `lzw_paths_are_same`: Detecta se `input_path` e `output_path` referenciam o mesmo arquivo físico (`strcmp`, `stat` com `st_dev`/`st_ino` em sistemas POSIX, ou `_fullpath` no Windows) antes de abrir a saída com `"wb"`.
+  - `lzw_get_file_size`: Obtém o tamanho do arquivo em 64 bits (`fseeko`/`ftello` em POSIX, `_fseeki64`/`_ftelli64` no Windows, fallback padrão C).
+  - `LzwHeader`: Estrutura naturalmente alinhada de 16 bytes:
     ```c
-    #pragma pack(push, 1)
     typedef struct {
-        char magic[4];           // "LZW1"
-        uint8_t bit_width;       // 12
-        uint8_t strategy;        // 0 = Freeze (1 = reservado)
-        uint16_t reserved;       // 0
-        uint64_t original_size;  // Tamanho original em bytes
+        char magic[4];           /* "LZW1" (offset 0..3) */
+        uint8_t bit_width;       /* 12 (offset 4) */
+        uint8_t strategy;        /* 0 = Freeze (offset 5) */
+        uint16_t reserved;       /* 0 (offset 6..7) */
+        uint64_t original_size;  /* Tamanho original em bytes (offset 8..15) */
     } LzwHeader;
-    #pragma pack(pop)
     ```
 
 ### 3.2. Módulo de Debug (`src/lzw_debug.h` / `src/lzw_debug.c`)
-- **Responsabilidade**: Centralizar a formatação legível de bytes e sequências escapadas utilizadas pelo modo `--debug` tanto na compressão quanto na descompressão, evitando duplicação de código.
+- **Responsabilidade**: Centralizar a formatação legível de bytes (`'\n'`, `'\t'`, `'\r'`, imprimíveis e `\xHH`) e de sequências com indicação explícita de truncamento (`..."`) quando excedem o buffer de exibição do modo `--debug`.
 
 ### 3.3. Módulo de E/S de Bits (`src/bitio.h` / `src/bitio.c`)
-- **Responsabilidade**: Empacotar e desempacotar códigos arbitrários de $N$ bits (12 bits) em pacotes de bytes (8 bits), seguindo a convenção **MSB-first** (Most Significant Bit first).
+- **Responsabilidade**: Empacotar e desempacotar códigos de 12 bits em bytes (8 bits) na convenção **MSB-first**.
 - **BitWriter**:
-  - Mantém um acumulador `uint64_t bit_buffer` e contador `num_bits`.
-  - A cada inserção: `bit_buffer = (bit_buffer << width) | code`.
-  - Descarrega bytes de 8 em 8 bits (`shift = num_bits - 8`).
-  - `bit_writer_flush`: Caso sobrem bits residuais no encerramento, alinha à esquerda (padding com zeros) e emite o byte final.
+  - Acumulador `uint64_t bit_buffer` e contador `num_bits`.
+  - `bit_writer_write`: insere `bit_width` bits no topo lógico e descarrega bytes completos.
+  - `bit_writer_flush`: alinha bits residuais à esquerda preenchendo os bits menos significativos com `0`.
 - **BitReader**:
-  - Lê bytes do arquivo conforme necessário para garantir ao menos `bit_width` no buffer.
-  - Extrai os bits mais significativos e avança o contador.
+  - `bit_reader_read`: alimenta o acumulador sob demanda e extrai códigos de `bit_width` bits.
+  - `bit_reader_validate_padding`: verifica ao término da descompressão se todos os `0` ou `4` bits residuais de *padding* no último byte lido são iguais a `0`.
 
 ### 3.4. Tabela Hash do Codificador (`src/lzw_hash.h` / `src/lzw_hash.c`)
-- **Responsabilidade**: Permitir que o codificador consulte se a sequência $(prefixo, sufixo)$ já existe no dicionário em tempo $O(1)$ esperado.
-- **Design de Alta Performance**:
-  - **Chave combinada**: `uint32_t key = ((uint32_t)prefix << 8) | (uint8_t)suffix;`
-  - **Capacidade**: 16.381 entradas (número primo).
-  - **Fator de carga**: Para 4.096 códigos, $\alpha = 4096 / 16381 \approx 0.25$. Com $\alpha \le 0.25$, quase não ocorrem colisões.
-  - **Função Hash**: Fibonacci Hashing (multiplicador de Knuth $2654435761$).
-  - **Tratamento de Colisão**: Sondagem Linear (Linear Probing), maximizando o reuso da linha de cache da CPU.
-  - **Identificação de Vazio**: `LZW_HASH_EMPTY_KEY = 0xFFFFFFFFU` (elimina campos extras de status).
+- **Responsabilidade**: Consultar o par `(prefixo, sufixo)` no dicionário em tempo $O(1)$ esperado.
+- **Design**:
+  - **Chave combinada**: `uint32_t key = ((uint32_t)prefix << 8) | (uint32_t)suffix;`
+  - **Capacidade**: `16.381` entradas (primo), mantendo fator de carga $\alpha \le 3840 / 16381 \approx 0,234 < 0,25$.
+  - **Dispersão e Colisão**: Fibonacci Hashing (`2654435761ULL`) com sondagem linear e sentinela `LZW_HASH_EMPTY_KEY = 0xFFFFFFFFU`.
 
 ### 3.5. Dicionário do Decodificador (`src/lzw_dict.h` / `src/lzw_dict.c`)
-- **Responsabilidade**: Mapear códigos numéricos sequenciais para as sequências de bytes originais em tempo $O(1)$ estrito.
-- **Design Estruturado**:
-  - Vetor estático contíguo de 4.096 entradas:
-    ```c
-    typedef struct {
-        uint16_t prefix;    // Código pai ou LZW_INVALID_CODE
-        uint8_t suffix;     // Byte sufixo
-        uint8_t first_char; // Cache O(1) do primeiro caractere da string
-    } LzwDictEntry;
-    ```
-  - **Cache de `first_char`**: Cada nó armazena o primeiro caractere da sua sequência (`dict[new].first_char = dict[prefix].first_char`). Isso permite resolver o caso especial **KwKwK** instantaneamente em $O(1)$.
-  - **Reconstrução de Strings**: Utiliza uma pilha local de 4.096 bytes para reconstruir a cadeia de prefixos em ordem direta sem alocação dinâmica.
+- **Responsabilidade**: Mapear códigos sequenciais (`0..4095`) para sequências de bytes em tempo $O(1)$ estrito.
+- **Design**:
+  - Vetor estático contíguo `LzwDictEntry entries[4096]` contendo `{ prefix, suffix, first_char }`.
+  - Cache `first_char` em cada entrada para resolução $O(1)$ do caso especial **KwKwK**, e pilha local de `4.096` bytes para reconstrução sem alocação dinâmica.
 
 ### 3.6. Motor de Compressão (`src/lzw_compress.h` / `src/lzw_compress.c`)
-- **Responsabilidade**: Coordenar a leitura do arquivo, emissão do cabeçalho, execução do algoritmo LZW e geração da saída bit a bit.
-- **Tratamento de Casos de Borda**:
-  - Arquivo vazio (0 bytes): grava o cabeçalho com `original_size = 0` e encerra sem erros.
-- **Estratégia de Dicionário Cheio (Congelamento)**:
-  - Quando `next_code == LZW_MAX_CODES` (4096), novas entradas deixam de ser adicionadas. O codificador continua comprimindo usando apenas os códigos já mapeados.
-- **Suporte ao Modo `--debug`**:
-  - Reconstrói a representação textual das strings e imprime passo a passo no formato estipulado pela especificação.
+- **Responsabilidade**: Validar caminhos/inodes, medir `original_size` em 64 bits, gravar cabeçalho, executar a codificação LZW com congelamento em `4.096` entradas e verificar `bytes_read == original_size` e `ferror(in)` antes de concluir.
 
 ### 3.7. Motor de Descompressão (`src/lzw_decompress.h` / `src/lzw_decompress.c`)
-- **Responsabilidade**: Validar cabeçalho (`magic`, `bit_width == 12`, `strategy == LZW_STRATEGY_FREEZE`, `reserved == 0`), decodificar códigos do bitstream e restaurar o conteúdo exato do arquivo original.
-- **Resolução do Caso KwKwK**:
-  - Se o código lido `new_code == dict.size`: obtém `char_k = lzw_dict_get_first_char(&dict, old_code)` em $O(1)$, reconstrói `old_code` e concatena `char_k`.
-- **Descarte Preciso de Padding**:
-  - Controlado pelo contador `remaining_bytes` derivado de `header.original_size`. Ao atingir 0 bytes restantes, a descompressão é finalizada, descartando automaticamente bits extras do último byte.
+- **Responsabilidade**: Validar cabeçalho (`magic`, `bit_width == 12`, `strategy == LZW_STRATEGY_FREEZE`, `reserved == 0`), resolver códigos normais e o caso `KwKwK`, e rejeitar qualquer inconsistência (`first_code >= 256`, `new_code > dict.size`, EOF prematuro, `seq_len > remaining_bytes`, bits de *padding* não-zero ou *trailing bytes* após o fim do fluxo), removendo `output_path` parcial em caso de falha.
 
 ### 3.8. Interface CLI (`src/main.c`)
-- **Responsabilidade**: Validação estrita dos argumentos via `LzwConfig`, garantia de que `--debug` preceda o modo, suporte aos modos `--com` (aliases `-c`, `--c`) e `--desc` (aliases `-d`, `--d`), e direcionamento de mensagens de erro para `stderr` com retorno `1`.
+- **Responsabilidade**: Validação estrita dos argumentos via `LzwConfig` conforme a Seção 2 da especificação: aceita exclusivamente `--com` e `--desc`, exige que `--debug` (quando presente) preceda `<MODO>`, e reporta qualquer erro em `stderr` com código de retorno `1`.
 
 ---
 
 ## 4. Estratégia de Testes e Validação
 
-O projeto conta com scripts automatizados (`tests/run_tests.sh` para Linux e `tests/run_tests.ps1` para Windows):
-1. **Integridade Byte a Byte**: Comparações rigorosas via `cmp -s` e `md5sum` / `SHA-256`.
-2. **Cobertura de Categorias e Casos de Borda**:
-   - Arquivo vazio (0 bytes) e arquivo de 1 byte.
-   - Padrão patológico com caso KwKwK recorrente (`ABABABA`).
-   - Byte único repetido com **8 MB** (`> 7.374.720` bytes) para realmente saturar as 4.096 entradas e ativar o congelamento do dicionário.
-   - Arquivos redundantes (texto, código-fonte, BMP), comprimidos/alta entropia (ZIP, PDF, binário aleatório) e arquivo de 20 MB com verificação do limite de 60 segundos.
-3. **Validação de CLI, `--debug` e Arquivos Malformados**: Parâmetros incorretos, diretórios, entradas iguais às saídas, arquivos `.lzw` corrompidos e verificação do rastro de `--debug`.
-
+Os scripts automatizados (`tests/run_tests.sh` no Linux e `tests/run_tests.ps1` no Windows) cobrem:
+1. **Integridade Byte a Byte**: Comparações via `cmp -s` e `md5sum` / `SHA-256`.
+2. **Cobertura Completa da Seção 4**:
+   - Casos de borda: arquivo vazio (`0 B`), `1 B`, padrão `KwKwK` (`ABABABA`), byte único repetido com **`8 MB`** (`> 7.374.720 B` para saturar todas as `4.096` entradas) e arquivo grande de **`20 MB`** operando em regime congelado muito abaixo do limite de 60 segundos.
+   - Arquivos com redundância: texto, código-fonte C e imagem **BMP** sem compressão.
+   - Arquivos já comprimidos / alta entropia: **JPG** (gerado sem dependências externas), **PDF**, **ZIP** e binário pseudoaleatório.
+3. **Blindagem de CLI, Inode e Arquivos Malformados**: Rejeição de flags não especificadas (`-c`, `-d`, `--com --debug`), proteção contra truncamento do próprio arquivo de entrada via `./`, verificação do rastro `--debug` (escapes, truncamento `..."` e evento `CONGELAMENTO`) e 12 variações de arquivos `.lzw` corrompidos/adulterados.

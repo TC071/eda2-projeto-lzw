@@ -5,23 +5,22 @@
 --- 2. Executando testes de compressão, descompressão e integridade ---
 Categoria                | Arquivo                | Original     | Comprimido   | Taxa (Comp/Orig)    | Tempo                    | Status
 -----------------------------------------------------------------------------------------------------------------------------------------
-Borda: Vazio             | vazio.txt              |          0 B |         16 B | N/A      (    N/A)  | com:0.112s desc:0.121s   | OK
-Borda: 1 Byte            | um_byte.txt            |          1 B |         18 B | 18.0000  (1800.00%) | com:0.101s desc:0.100s   | OK
-Borda: KwKwK             | abababa.txt            |          7 B |         22 B | 3.1429   (314.29%)  | com:0.115s desc:0.102s   | OK
-Borda: Repetido 8MB      | repetido_8mb.bin       |    8000000 B |       6021 B | 0.0008   (  0.08%)  | com:0.635s desc:0.396s   | OK
-Redundante: Texto        | texto_grande.txt       |     514000 B |      50572 B | 0.0984   (  9.84%)  | com:0.148s desc:0.122s   | OK
-Redundante: Codigo       | codigo_fonte.c         |     333621 B |     135529 B | 0.4062   ( 40.62%)  | com:0.149s desc:0.124s   | OK
-Redundante: BMP          | amostra.bmp            |    1440054 B |      19126 B | 0.0133   (  1.33%)  | com:0.186s desc:0.136s   | OK
-Comprimido: ZIP          | pacote.zip             |     400241 B |     568233 B | 1.4197   (141.97%)  | com:0.184s desc:0.218s   | OK
-Comprimido: PDF          | especificacao.pdf      |      72218 B |      98578 B | 1.3650   (136.50%)  | com:0.098s desc:0.112s   | OK
-Alta Entropia: Bin       | aleatorio_1mb.bin      |    1000000 B |    1419942 B | 1.4199   (141.99%)  | com:0.272s desc:0.350s   | OK
-Borda: Grande 20MB       | arquivo_20mb.bin       |   20000000 B |   14702125 B | 0.7351   ( 73.51%)  | com:3.443s desc:4.064s   | OK
---- 3. Testando aliases CLI (-c, --c, -d, --d) ---
-Aliases CLI (-c, --c, -d, --d): OK!
---- 4. Testando Modo Debug (--debug) e evento de Congelamento ---
-Modo Debug (ABABABA + Congelamento em 4096 entradas): OK!
---- 5. Testando erros de CLI e arquivos comprimidos malformados ---
-Tratamento de erros CLI e arquivos malformados: OK!
+Borda: Vazio             | vazio.txt              |          0 B |         16 B | N/A      (    N/A)  | com:0.024s desc:0.027s   | OK
+Borda: 1 Byte            | um_byte.txt            |          1 B |         18 B | 18.0000  (1800.00%) | com:0.032s desc:0.030s   | OK
+Borda: KwKwK             | abababa.txt            |          7 B |         22 B | 3.1429   (314.29%)  | com:0.025s desc:0.025s   | OK
+Borda: Repetido 8MB      | repetido_8mb.bin       |    8000000 B |       6021 B | 0.0008   (  0.08%)  | com:0.183s desc:0.062s   | OK
+Redundante: Texto        | texto_grande.txt       |     514000 B |      50572 B | 0.0984   (  9.84%)  | com:0.040s desc:0.041s   | OK
+Redundante: Codigo       | codigo_fonte.c         |     334048 B |     145120 B | 0.4344   ( 43.44%)  | com:0.035s desc:0.031s   | OK
+Redundante: BMP          | amostra.bmp            |    1440054 B |      19126 B | 0.0133   (  1.33%)  | com:0.054s desc:0.034s   | OK
+Comprimido: JPG          | foto_teste.jpg         |      44587 B |      62121 B | 1.3933   (139.33%)  | com:0.032s desc:0.030s   | OK
+Comprimido: ZIP          | pacote.zip             |     400241 B |     568239 B | 1.4197   (141.97%)  | com:0.046s desc:0.053s   | OK
+Comprimido: PDF          | especificacao.pdf      |      72218 B |      98578 B | 1.3650   (136.50%)  | com:0.036s desc:0.041s   | OK
+Alta Entropia: Bin       | aleatorio_1mb.bin      |    1000000 B |    1419942 B | 1.4199   (141.99%)  | com:0.073s desc:0.097s   | OK
+Borda: Grande 20MB       | arquivo_20mb.bin       |   20000000 B |   14702125 B | 0.7351   ( 73.51%)  | com:0.626s desc:0.918s   | OK
+--- 3. Testando Modo Debug (--debug), escapes e evento de Congelamento ---
+Modo Debug (ABABABA + escapes + truncamento ... + Congelamento em 4096 entradas): OK!
+--- 4. Testando CLI estrita, proteção de inode e arquivos comprimidos malformados ---
+Tratamento de CLI estrita, proteção de inode e arquivos malformados: OK!
 ======================================================================
              TODOS OS TESTES PASSARAM COM 100% DE SUCESSO!            
 ======================================================================
@@ -29,14 +28,15 @@ Tratamento de erros CLI e arquivos malformados: OK!
 --- Linhas em Markdown prontas para a Seção 9 do README.md ---
 | Categoria               | Arquivo de Teste    | Tamanho Original | Tamanho Comprimido | Taxa (Comp / Orig)     | Tempo (Com / Desc) | Integridade (`cmp` / `md5sum`) |
 | :---                    | :---                | :---:            | :---:              | :---:                  | :---:              | :---:                          |
-| **Borda: Vazio**        | `vazio.txt`         | `0 B`            | `16 B`             | `N/A`                  | `0.112s / 0.121s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Borda: 1 Byte**       | `um_byte.txt`       | `1 B`            | `18 B`             | `18.0000` (`1800.00%`) | `0.101s / 0.100s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Borda: KwKwK**        | `abababa.txt`       | `7 B`            | `22 B`             | `3.1429` (`314.29%`)   | `0.115s / 0.102s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Borda: Repetido 8MB** | `repetido_8mb.bin`  | `8.000.000 B`    | `6.021 B`          | `0.0008` (`0.08%`)     | `0.635s / 0.396s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Redundante: Texto**   | `texto_grande.txt`  | `514.000 B`      | `50.572 B`         | `0.0984` (`9.84%`)     | `0.148s / 0.122s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Redundante: Codigo**  | `codigo_fonte.c`    | `333.621 B`      | `135.529 B`        | `0.4062` (`40.62%`)    | `0.149s / 0.124s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Redundante: BMP**     | `amostra.bmp`       | `1.440.054 B`    | `19.126 B`         | `0.0133` (`1.33%`)     | `0.186s / 0.136s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Comprimido: ZIP**     | `pacote.zip`        | `400.241 B`      | `568.233 B`        | `1.4197` (`141.97%`)   | `0.184s / 0.218s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Comprimido: PDF**     | `especificacao.pdf` | `72.218 B`       | `98.578 B`         | `1.3650` (`136.50%`)   | `0.098s / 0.112s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Alta Entropia: Bin**  | `aleatorio_1mb.bin` | `1.000.000 B`    | `1.419.942 B`      | `1.4199` (`141.99%`)   | `0.272s / 0.350s`  | Idêntico (`cmp` + `md5sum`)    |
-| **Borda: Grande 20MB**  | `arquivo_20mb.bin`  | `20.000.000 B`   | `14.702.125 B`     | `0.7351` (`73.51%`)    | `3.443s / 4.064s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Borda: Vazio**        | `vazio.txt`         | `0 B`            | `16 B`             | `N/A`                  | `0.024s / 0.027s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Borda: 1 Byte**       | `um_byte.txt`       | `1 B`            | `18 B`             | `18.0000` (`1800.00%`) | `0.032s / 0.030s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Borda: KwKwK**        | `abababa.txt`       | `7 B`            | `22 B`             | `3.1429` (`314.29%`)   | `0.025s / 0.025s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Borda: Repetido 8MB** | `repetido_8mb.bin`  | `8.000.000 B`    | `6.021 B`          | `0.0008` (`0.08%`)     | `0.183s / 0.062s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Redundante: Texto**   | `texto_grande.txt`  | `514.000 B`      | `50.572 B`         | `0.0984` (`9.84%`)     | `0.040s / 0.041s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Redundante: Codigo**  | `codigo_fonte.c`    | `334.048 B`      | `145.120 B`        | `0.4344` (`43.44%`)    | `0.035s / 0.031s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Redundante: BMP**     | `amostra.bmp`       | `1.440.054 B`    | `19.126 B`         | `0.0133` (`1.33%`)     | `0.054s / 0.034s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Comprimido: JPG**     | `foto_teste.jpg`    | `44.587 B`       | `62.121 B`         | `1.3933` (`139.33%`)   | `0.032s / 0.030s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Comprimido: ZIP**     | `pacote.zip`        | `400.241 B`      | `568.239 B`        | `1.4197` (`141.97%`)   | `0.046s / 0.053s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Comprimido: PDF**     | `especificacao.pdf` | `72.218 B`       | `98.578 B`         | `1.3650` (`136.50%`)   | `0.036s / 0.041s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Alta Entropia: Bin**  | `aleatorio_1mb.bin` | `1.000.000 B`    | `1.419.942 B`      | `1.4199` (`141.99%`)   | `0.073s / 0.097s`  | Idêntico (`cmp` + `md5sum`)    |
+| **Borda: Grande 20MB**  | `arquivo_20mb.bin`  | `20.000.000 B`   | `14.702.125 B`     | `0.7351` (`73.51%`)    | `0.626s / 0.918s`  | Idêntico (`cmp` + `md5sum`)    |

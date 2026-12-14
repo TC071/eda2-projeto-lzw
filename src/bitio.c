@@ -74,3 +74,14 @@ bool bit_reader_read(BitReader *br, int bit_width, uint32_t *out_code) {
     return true;
 }
 
+bool bit_reader_validate_padding(const BitReader *br) {
+    if (!br || br->num_bits < 0 || br->num_bits >= 8) {
+        return false;
+    }
+    if (br->num_bits == 0) {
+        return true;
+    }
+    uint64_t mask = (1ULL << br->num_bits) - 1ULL;
+    return (br->bit_buffer & mask) == 0;
+}
+

@@ -7,25 +7,21 @@
 static void print_usage(const char *prog_name) {
     fprintf(stderr, "Uso: %s [--debug] <MODO> <arquivo_entrada> <arquivo_saida>\n", prog_name);
     fprintf(stderr, "Modos disponiveis:\n");
-    fprintf(stderr, "  --com, -c, --c    Executa a compressao de arquivo_entrada para arquivo_saida\n");
-    fprintf(stderr, "  --desc, -d, --d   Executa a descompressao de arquivo_entrada para arquivo_saida\n");
+    fprintf(stderr, "  --com    Executa a compressao de arquivo_entrada para arquivo_saida\n");
+    fprintf(stderr, "  --desc   Executa a descompressao de arquivo_entrada para arquivo_saida\n");
     fprintf(stderr, "Opcoes:\n");
-    fprintf(stderr, "  --debug           Imprime o rastro passo a passo na saida padrao (stdout)\n");
+    fprintf(stderr, "  --debug  Imprime o rastro passo a passo na saida padrao (stdout)\n");
 }
 
 static bool parse_mode(const char *mode_str, LzwMode *out_mode) {
     if (!mode_str || !out_mode) return false;
 
-    if (strcmp(mode_str, "--com") == 0 ||
-        strcmp(mode_str, "-c") == 0 ||
-        strcmp(mode_str, "--c") == 0) {
+    if (strcmp(mode_str, "--com") == 0) {
         *out_mode = LZW_MODE_COMPRESS;
         return true;
     }
 
-    if (strcmp(mode_str, "--desc") == 0 ||
-        strcmp(mode_str, "-d") == 0 ||
-        strcmp(mode_str, "--d") == 0) {
+    if (strcmp(mode_str, "--desc") == 0) {
         *out_mode = LZW_MODE_DECOMPRESS;
         return true;
     }
@@ -57,7 +53,7 @@ static bool parse_args(int argc, char *argv[], LzwConfig *cfg) {
 
     const char *mode_str = argv[arg_idx++];
     if (!parse_mode(mode_str, &cfg->mode)) {
-        fprintf(stderr, "Erro: Modo invalido '%s'. Use '--com' (-c/--c) ou '--desc' (-d/--d).\n",
+        fprintf(stderr, "Erro: Modo invalido '%s'. Use '--com' ou '--desc'.\n",
                 mode_str);
         return false;
     }

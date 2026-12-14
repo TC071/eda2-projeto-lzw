@@ -36,6 +36,9 @@ void bit_reader_init(BitReader *br, FILE *in_file);
 /* Lê um código de 'bit_width' bits usando convenção MSB-first. Retorna true se leu com sucesso, false se EOF/erro. */
 bool bit_reader_read(BitReader *br, int bit_width, uint32_t *out_code);
 
+/* Verifica se os bits residuais de padding no buffer do leitor são todos zero (< 8 bits). */
+bool bit_reader_validate_padding(const BitReader *br);
+
 #ifdef __cplusplus
 }
 #endif
